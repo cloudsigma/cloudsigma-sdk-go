@@ -1,10 +1,13 @@
 package cloudsigma
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"time"
 )
 
@@ -29,6 +32,30 @@ const (
 	jobsWaitMaxDepth    = 16
 )
 
+// getForWait preserves Get's request construction, credentials, destination
+// validation and decoding, but makes this logical poll one wire send only.
+func (s *JobsService) getForWait(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error) {
+	if err := validateServerDefinitionID(id); err != nil {
+		return nil, nil, err
+	}
+	req, err := s.client.NewRequest(http.MethodGet, "jobs/"+id+"/", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out map[string]json.RawMessage
+	resp, err := s.client.doResourceAction(ctx, req, &out, ErrJobsWaitInvalid)
+	if errors.Is(err, ErrJobsWaitInvalid) {
+		return nil, nil, ErrJobsWaitInvalid
+	}
+	if err != nil {
+		return nil, resp, err
+	}
+	if out == nil {
+		return nil, resp, fmt.Errorf("expected job response object")
+	}
+	return out, resp, nil
+}
+
 // Wait polls only the identified job using Get. It returns the final raw record
 // and response. Completion requires progress 100 and state success for the root
 // and every populated child observation. It does not imply resource readiness.
@@ -45,7 +72,7 @@ func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions)
 		if err := waitCtx.Err(); err != nil {
 			return last, lastResp, waitErr(err)
 		}
-		record, resp, err := s.Get(waitCtx, id)
+		record, resp, err := s.getForWait(waitCtx, id)
 		if err != nil {
 			if waitCtx.Err() != nil {
 				return last, lastResp, waitErr(waitCtx.Err())
@@ -53,6 +80,11 @@ func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions)
 			return last, resp, err
 		}
 		last, lastResp = record, resp
+		// A response that completed concurrently with cancellation is not a
+		// successful observation. Keep the just-read record for diagnosis.
+		if err := waitCtx.Err(); err != nil {
+			return last, lastResp, waitErr(err)
+		}
 		status, err := inspectJob(record, id, true, 0, new(int))
 		if err != nil {
 			return last, lastResp, err
@@ -69,9 +101,7 @@ func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions)
 		d := time.NewTimer(opts.PollInterval)
 		select {
 		case <-waitCtx.Done():
-			if !d.Stop() {
-				<-d.C
-			}
+			d.Stop()
 			return last, lastResp, waitErr(waitCtx.Err())
 		case <-d.C:
 		}
@@ -86,6 +116,37 @@ const (
 	jobSucceeded
 	jobFailed
 )
+
+// boundedJSONArray enforces breadth before retaining a RawMessage per member.
+func boundedJSONArray(raw json.RawMessage, limit int) ([]json.RawMessage, bool) {
+	if limit < 0 {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('[') {
+		return nil, false
+	}
+	values := make([]json.RawMessage, 0, min(limit, 16))
+	for dec.More() {
+		if len(values) >= limit {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, false
+		}
+		values = append(values, value)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, false
+	}
+	var extra interface{}
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, false
+	}
+	return values, true
+}
 
 func waitErr(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -131,8 +192,8 @@ func inspectJob(obj map[string]json.RawMessage, expectedID string, root bool, de
 	}
 	childrenStatus := jobSucceeded
 	if raw, ok := obj["children"]; ok && string(raw) != "null" {
-		var children []json.RawMessage
-		if json.Unmarshal(raw, &children) != nil || len(children) > jobsWaitMaxChildren {
+		children, valid := boundedJSONArray(raw, jobsWaitMaxChildren-*count)
+		if !valid {
 			return jobPending, ErrJobsWaitInvalid
 		}
 		for _, childRaw := range children {
