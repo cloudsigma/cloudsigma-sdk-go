@@ -1,0 +1,9 @@
+# Jobs.Wait compatibility and semantics
+
+`JobsService.Wait` is additive and opt-in; `Get` and all existing APIs retain their current behavior. A wait performs at most `MaxPolls` GETs of the supplied validated `jobs/{id}/` path. It never writes, queries a collection, follows a response URL, or dereferences a child link. Options require positive finite timeout and interval and a poll count from 1 through 1000.
+
+The returned raw root map and final HTTP response are retained on post-response errors where available. Root UUID must match the requested ID. A successful wait requires `data.progress` to be an integer in 0..100 and `state` exactly `success` at 100 for root and all populated children. `failed` is treated as a terminal failure. Other state strings, including unknown values, are conservatively considered nonterminal until the finite poll limit; this is SDK policy, not an exhaustive provider state contract. Invalid/missing progress, malformed children, identity mismatch, or bounded child traversal overflow is an invalid response. Children are observations embedded in the root record only; no child request occurs.
+
+`progress == 100` alone means finished according to the public Jobs guide, not successful. Requiring explicit success and consistent children is conservative SDK policy, not a broader provider guarantee. Success says only that the observed job record meets these checks; it does not prove a destination drive/server is ready, operational, reachable, or in a desired resource state. Callers needing readiness must separately read and evaluate the relevant resource.
+
+Errors use sentinels for invalid input/response, poll exhaustion, timeout, and reported failure; caller cancellation remains identifiable as `context.Canceled`. API and transport errors from `Get` pass through. Error text intentionally excludes IDs and provider response data.
