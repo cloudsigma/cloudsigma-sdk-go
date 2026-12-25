@@ -51,17 +51,20 @@ var ErrBackupSchedulerCreateRedirect = errors.New("backup scheduler create redir
 type BackupSchedulerCreateError struct{ Reason string }
 
 type schedulerAckWriter struct {
-	bytes.Buffer
+	data     []byte
 	overflow bool
 }
 
 func (w *schedulerAckWriter) Write(p []byte) (int, error) {
-	if len(p) > maxBackupSchedulerCreateAckBytes-w.Len() {
+	if len(p) > maxBackupSchedulerCreateAckBytes-len(w.data) {
 		w.overflow = true
 		return 0, fmt.Errorf("acknowledgement exceeds size limit")
 	}
-	return w.Buffer.Write(p)
+	w.data = append(w.data, p...)
+	return len(p), nil
 }
+
+func (w *schedulerAckWriter) Bytes() []byte { return w.data }
 
 const maxBackupSchedulerCreateAckBytes = 1 << 20
 
@@ -190,12 +193,17 @@ func schedulerOptionalShape(name string, raw json.RawMessage) bool {
 	return false
 }
 
-// strictSchedulerJSON requires one complete JSON value and rejects duplicate
-// object keys at every depth, avoiding encoding/json's last-key-wins behavior.
+// strictSchedulerJSON requires one complete acknowledgement envelope and
+// rejects exact duplicate names at every depth. Schema keys are canonical and
+// case-sensitive so encoding/json cannot silently accept case aliases.
 func strictSchedulerJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("acknowledgement must be an object")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := consumeSchedulerJSON(dec); err != nil {
+	if err := consumeSchedulerJSON(dec, "root"); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -204,7 +212,7 @@ func strictSchedulerJSON(raw []byte) error {
 	return nil
 }
 
-func consumeSchedulerJSON(dec *json.Decoder) error {
+func consumeSchedulerJSON(dec *json.Decoder, schema string) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
@@ -225,13 +233,32 @@ func consumeSchedulerJSON(dec *json.Decoder) error {
 			if !ok {
 				return fmt.Errorf("non-string key")
 			}
-			canonical := strings.ToLower(key)
-			if _, exists := seen[canonical]; exists {
+			if _, exists := seen[key]; exists {
 				return fmt.Errorf("duplicate key")
 			}
-			seen[canonical] = struct{}{}
-			if err := consumeSchedulerJSON(dec); err != nil {
+			seen[key] = struct{}{}
+			if schema == "root" && key != "objects" {
+				return fmt.Errorf("non-canonical envelope key")
+			}
+			if schema == "scheduler" && strings.EqualFold(key, "uuid") && key != "uuid" {
+				return fmt.Errorf("non-canonical uuid key")
+			}
+			childSchema := "arbitrary"
+			if schema == "root" && key == "objects" {
+				childSchema = "objects-array"
+			}
+			if err := consumeSchedulerJSON(dec, childSchema); err != nil {
 				return err
+			}
+		}
+		if schema == "root" {
+			if _, ok := seen["objects"]; !ok {
+				return fmt.Errorf("missing objects envelope")
+			}
+		}
+		if schema == "scheduler" {
+			if _, ok := seen["uuid"]; !ok {
+				return fmt.Errorf("missing uuid key")
 			}
 		}
 		end, err := dec.Token()
@@ -240,7 +267,11 @@ func consumeSchedulerJSON(dec *json.Decoder) error {
 		}
 	case '[':
 		for dec.More() {
-			if err := consumeSchedulerJSON(dec); err != nil {
+			childSchema := "arbitrary"
+			if schema == "objects-array" {
+				childSchema = "scheduler"
+			}
+			if err := consumeSchedulerJSON(dec, childSchema); err != nil {
 				return err
 			}
 		}
