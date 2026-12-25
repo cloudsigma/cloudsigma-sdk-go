@@ -1,0 +1,15 @@
+method,source,signature,disposition
+CloudStatus.Get,cloudsigma/cloud_status.go:42,"(ctx context.Context) (*CloudStatus, *Response, error)",legacy or undeclared here; preserve pending clarification
+FirewallPolicies.Create,cloudsigma/firewall_policies.go:129,"(ctx context.Context, createRequest *FirewallPolicyCreateRequest) ([]FirewallPolicy, *Response, error)",legacy or undeclared here; preserve pending clarification
+FirewallPolicies.Delete,cloudsigma/firewall_policies.go:180,"(ctx context.Context, uuid string) (*Response, error)",legacy or undeclared here; preserve pending clarification
+FirewallPolicies.Get,cloudsigma/firewall_policies.go:105,"(ctx context.Context, uuid string) (*FirewallPolicy, *Response, error)",legacy or undeclared here; preserve pending clarification
+FirewallPolicies.List,cloudsigma/firewall_policies.go:82,"(ctx context.Context) ([]FirewallPolicy, *Response, error)",legacy or undeclared here; preserve pending clarification
+FirewallPolicies.Update,cloudsigma/firewall_policies.go:153,"(ctx context.Context, uuid string, updateRequest *FirewallPolicyUpdateRequest) (*FirewallPolicy, *Response, error)",legacy or undeclared here; preserve pending clarification
+Pubkeys.List,cloudsigma/pubkeys.go:20,"(ctx context.Context) ([]Keypair, *Response, error)",legacy or undeclared here; preserve pending clarification
+Tunnels.Delete,cloudsigma/tunnels.go:17,"(ctx context.Context, id string) (*Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouterIPAliases.GetRaw,cloudsigma/virtual_router_ip_aliases.go:22,"(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouterPolicies.GetRaw,cloudsigma/virtual_router_policy_read.go:22,"(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouterRoutes.GetRaw,cloudsigma/virtual_router_routes.go:22,"(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouters.GetRaw,cloudsigma/virtual_router_read.go:19,"(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouters.ListDetailRaw,cloudsigma/virtual_router_pages.go:27,"(ctx context.Context, opts *ListOptions) ([]map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification
+VirtualRouters.ListSummaryRaw,cloudsigma/virtual_router_pages.go:20,"(ctx context.Context, opts *ListOptions) ([]map[string]json.RawMessage, *Response, error)",legacy or undeclared here; preserve pending clarification

@@ -1,0 +1,64 @@
+operation,selector,disposition,notes,live
+DELETE /servers/{uuid}/,recurse=all_drives,partial,"Destructive; offline evidence only, never apply to account collections",unverified
+DELETE /servers/{uuid}/,recurse=cdroms,partial,"Destructive; offline evidence only, never apply to account collections",unverified
+DELETE /servers/{uuid}/,recurse=disks,partial,"Destructive; offline evidence only, never apply to account collections",unverified
+GET /backupschedulers/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/detail/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/detail/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /remotesnapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
+GET /snapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
+GET /tags/{uuid}/{resource_type}/,resource_type=servers,partial,Named resource filter; page envelope requires verification,unverified
+GET /tags/{uuid}/{resource_type}/,resource_type=drives,partial,Named resource filter; page envelope requires verification,unverified
+GET /tags/{uuid}/{resource_type}/,resource_type=ips,partial,Named resource filter; page envelope requires verification,unverified
+GET /tags/{uuid}/{resource_type}/,resource_type=vlans,partial,Named resource filter; page envelope requires verification,unverified
+POST /acls/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /backupschedulers/,body.type=backup,missing,Remote backup vs local copy-on-write snapshot,unverified
+POST /backupschedulers/,body.type=snapshot,missing,Remote backup vs local copy-on-write snapshot,unverified
+POST /bservers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /drives/,avoid,missing,Availability-group placement hint,unverified
+POST /drives/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /drives/upload/,with filename suffix,missing,Ignored filename; reconcile singular vs plural path,unverified
+POST /drives/{uuid}/action/?do=clone,avoid,missing,Availability-group placement hint,unverified
+POST /drives/{uuid}/action/?do=resize,ephemeral drive,partial,"Separate drive type, same HTTP operation",unverified
+POST /keypairs/,generate,partial,No private key material in logs or fixtures,unverified
+POST /keypairs/,import,partial,No private key material in logs or fixtures,unverified
+POST /servers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /servers/{uuid}/action/?do=clone,avoid,partial,Availability-group placement hint,unverified
+POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint,unverified
+POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,CloneRaw accepts only the ID,unverified
+POST /subscriptions/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /subscriptions/{id}/action/?do=auto_renew,explicit true,missing,Distinguish omission; assess spending and renewal before live use,unverified
+POST /subscriptions/{id}/action/?do=auto_renew,explicit false,missing,Distinguish omission; assess spending and renewal before live use,unverified
+POST /subscriptions/{id}/action/?do=auto_renew,toggle,missing,Distinguish omission; assess spending and renewal before live use,unverified
+POST /tags/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=create,missing,object; returns a server-assigned UUID.,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=replace,missing,object_uuid and object; retains the existing identity.,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=clone,missing,object_uuid and name; returns a new identity.,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=import,missing,catalogue; import remaps object identities and group references.,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=delete,missing,object_uuids; remove references before deleting an object in use.,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=bindings,missing,bindings; provide the desired collection of supported rule bindings.,unverified
+PUT /servers/{uuid}/,drive attachment,partial,"Preserve siblings and identity, verify resulting state",unverified
+PUT /servers/{uuid}/,NIC configuration,partial,"Preserve siblings and identity, verify resulting state",unverified
+PUT /servers/{uuid}/,KVM options,partial,"Preserve siblings and identity, verify resulting state",unverified
+PUT /servers/{uuid}/,metadata,partial,"Preserve siblings and identity, verify resulting state",unverified
+PUT /virtual_routers/{uuid}/,configuration:address_forwarding,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:application_control,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:bgp,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:dns_forwarding,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_dns_forwarding.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:domain_filtering,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:firewall_filters,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:firewall_policies,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:gre,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:ipaliases,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:lans,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:load_balancing,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:openvpn,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_openvpn.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:ospf,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:port_forwarding,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:qos,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:routes,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:upstream,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:vpn_tunnels,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:waf,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_waf.html,unverified
+PUT /virtual_routers/{uuid}/,configuration:wireguard,missing,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html,unverified
