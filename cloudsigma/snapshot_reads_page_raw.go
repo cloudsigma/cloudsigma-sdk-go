@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,31 +14,85 @@ import (
 // Unknown fields, number lexemes, nulls, and omitted fields remain uninterpreted.
 type SnapshotCollectionRaw map[string]json.RawMessage
 
+const snapshotReadResponseLimit = 64 << 20
+
+type snapshotReadBuffer struct{ data []byte }
+
+func (b *snapshotReadBuffer) Write(p []byte) (int, error) {
+	if len(p) > snapshotReadResponseLimit-len(b.data) {
+		return 0, fmt.Errorf("snapshot response exceeds SDK size limit")
+	}
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
 // UnmarshalJSON requires a JSON object and replaces the receiver only on success.
 func (c *SnapshotCollectionRaw) UnmarshalJSON(data []byte) error {
+	fields, err := parseSnapshotCollection(data)
+	if err != nil {
+		return err
+	}
+	*c = fields
+	return nil
+}
+
+func parseSnapshotCollection(data []byte) (map[string]json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if len(strings.TrimSpace(string(data))) == 0 || strings.TrimSpace(string(data))[0] != '{' {
-		return fmt.Errorf("snapshot collection response must be an object")
+		return nil, fmt.Errorf("snapshot collection response must be an object")
 	}
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
+	d := json.NewDecoder(strings.NewReader(string(data)))
+	if _, err := d.Token(); err != nil {
+		return nil, fmt.Errorf("invalid snapshot collection envelope")
+	}
+	fields = make(map[string]json.RawMessage)
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid snapshot collection envelope")
+		}
+		key, ok := t.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid snapshot collection envelope")
+		}
+		if _, exists := fields[key]; exists {
+			return nil, fmt.Errorf("duplicate snapshot collection envelope key")
+		}
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("invalid snapshot collection envelope")
+		}
+		fields[key] = raw
+	}
+	if _, err := d.Token(); err != nil {
+		return nil, fmt.Errorf("invalid snapshot collection envelope")
+	}
+	var extra json.RawMessage
+	if err := d.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("trailing snapshot collection document")
 	}
 	objects, ok := fields["objects"]
 	if !ok || string(objects) == "null" {
-		return fmt.Errorf("snapshot collection response must contain objects array")
+		return nil, fmt.Errorf("snapshot collection response must contain objects array")
 	}
 	var rows []json.RawMessage
 	if err := json.Unmarshal(objects, &rows); err != nil || rows == nil {
-		return fmt.Errorf("snapshot collection objects must be an array")
+		return nil, fmt.Errorf("snapshot collection objects must be an array")
+	}
+	for _, row := range rows {
+		trimmed := strings.TrimSpace(string(row))
+		var object map[string]json.RawMessage
+		if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(row, &object) != nil || object == nil {
+			return nil, fmt.Errorf("snapshot collection rows must be objects")
+		}
 	}
 	if meta, ok := fields["meta"]; ok && string(meta) != "null" {
 		var m map[string]json.RawMessage
 		if err := json.Unmarshal(meta, &m); err != nil || m == nil {
-			return fmt.Errorf("snapshot collection meta must be an object or null")
+			return nil, fmt.Errorf("snapshot collection meta must be an object or null")
 		}
 	}
-	*c = fields
-	return nil
+	return fields, nil
 }
 
 // SnapshotSummaryPageOptions specifies one summary request. Nil pagination omits
@@ -77,7 +132,7 @@ func snapshotReadQuery(limit, offset *int, fields []string, drive string) (strin
 		seen := map[string]bool{}
 		for _, field := range fields {
 			if !snapshotFieldName(field) || seen[field] {
-				return "", fmt.Errorf("invalid snapshot field %q", field)
+				return "", fmt.Errorf("invalid snapshot field")
 			}
 			seen[field] = true
 		}
@@ -116,6 +171,9 @@ func snapshotSegment(s string) bool {
 }
 
 func (s *SnapshotsService) listSnapshotReadRaw(ctx context.Context, path string, query string) (*SnapshotCollectionRaw, *Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if query != "" {
 		path += "?" + query
 	}
@@ -123,8 +181,7 @@ func (s *SnapshotsService) listSnapshotReadRaw(ctx context.Context, path string,
 	if err != nil {
 		return nil, nil, err
 	}
-	value := new(SnapshotCollectionRaw)
-	resp, err := s.client.Do(ctx, req, value)
+	value, resp, err := snapshotReadDo(s.client, ctx, req)
 	if err != nil {
 		return nil, resp, err
 	}
@@ -194,13 +251,33 @@ func (s *RemoteSnapshotsService) ListDetailPage(ctx context.Context, opts *Snaps
 }
 
 func (s *RemoteSnapshotsService) listRemoteSnapshotRaw(ctx context.Context, path string) (*SnapshotCollectionRaw, *Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	req, err := s.client.NewRequest(http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	value := new(SnapshotCollectionRaw)
-	resp, err := s.client.Do(ctx, req, value)
+	value, resp, err := snapshotReadDo(s.client, ctx, req)
 	if err != nil {
+		return nil, resp, err
+	}
+	return value, resp, nil
+}
+
+func snapshotReadDo(c *Client, ctx context.Context, req *http.Request) (*SnapshotCollectionRaw, *Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	hc := *c.httpClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	buf := new(snapshotReadBuffer)
+	resp, err := c.do(ctx, req, buf, &hc)
+	if err != nil {
+		return nil, resp, err
+	}
+	value := new(SnapshotCollectionRaw)
+	if err := value.UnmarshalJSON(buf.data); err != nil {
 		return nil, resp, err
 	}
 	return value, resp, nil
