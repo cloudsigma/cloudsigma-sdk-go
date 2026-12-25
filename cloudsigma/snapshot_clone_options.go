@@ -3,10 +3,8 @@ package cloudsigma
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 )
 
 // SnapshotCloneOptions contains the documented optional drive-definition fields.
@@ -59,15 +57,11 @@ func (c *Client) cloneSnapshot(ctx context.Context, remote bool, id string, opti
 	}
 	var avoid string
 	if options != nil && len(options.Avoid) != 0 {
-		if _, err := serverAvoidQuery(options.Avoid); err != nil {
+		var err error
+		avoid, err = serverAvoidQuery(options.Avoid)
+		if err != nil {
 			return nil, nil, err
 		}
-		for _, v := range options.Avoid {
-			if v == "" {
-				return nil, nil, ErrEmptyArgument
-			}
-		}
-		avoid = "&avoid=" + url.QueryEscape(strings.Join(options.Avoid, ","))
 	}
 	path := "snapshots/" + id + "/action/?do=clone" + avoid
 	if remote {
@@ -81,31 +75,25 @@ func (c *Client) cloneSnapshot(ctx context.Context, remote bool, id string, opti
 	if err != nil {
 		return nil, nil, err
 	}
-	hc := c.guardedHTTPClient()
-	hc.Transport = resourceActionTransport{next: hc.Transport, refusal: ErrSnapshotCloneRedirect}
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrSnapshotCloneRedirect }
-	resp, err := hc.Do(req.WithContext(ctx))
+	var data snapshotAckWriter
+	data.ctx = ctx
+	response, err := c.doResourceAction(ctx, req, &data, ErrSnapshotCloneRedirect)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
 		if err == ErrSnapshotCloneRedirect {
 			return nil, nil, ErrSnapshotCloneRedirect
 		}
-		return nil, nil, fmt.Errorf("snapshot clone outcome unknown: %w", err)
+		var apiErr *ErrorResponse
+		if errors.As(err, &apiErr) {
+			return nil, response, err
+		}
+		return nil, response, &snapshotCloneUncertainty{cause: err}
 	}
-	defer resp.Body.Close()
-	response := newResponse(resp)
-	if err := checkResponseContext(ctx, response); err != nil {
-		return nil, response, err
+	if response.StatusCode != http.StatusAccepted {
+		return nil, response, &snapshotCloneUncertainty{}
 	}
-	data, err := readSnapshotAck(ctx, resp.Body)
+	value, err := parseSnapshotDrive(data.buf)
 	if err != nil {
-		return nil, response, fmt.Errorf("snapshot clone acknowledgement uncertain: %w", err)
-	}
-	value, err := parseSnapshotDrive(data)
-	if err != nil {
-		return nil, response, fmt.Errorf("snapshot clone acknowledgement uncertain: %w", err)
+		return nil, response, &snapshotCloneUncertainty{}
 	}
 	return value, response, nil
 }
