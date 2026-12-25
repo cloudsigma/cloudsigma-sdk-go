@@ -32,8 +32,8 @@ const (
 	jobsWaitMaxDepth    = 16
 )
 
-// getForWait preserves Get's request construction, credentials, destination
-// validation and decoding, but makes this logical poll one wire send only.
+// getForWait preserves the wait-only request construction, credentials and
+// destination validation. Redirects/retries are suppressed by the wait client.
 func (s *JobsService) getForWait(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error) {
 	if err := validateServerDefinitionID(id); err != nil {
 		return nil, nil, err
@@ -42,21 +42,27 @@ func (s *JobsService) getForWait(ctx context.Context, id string) (map[string]jso
 	if err != nil {
 		return nil, nil, err
 	}
-	var out map[string]json.RawMessage
-	resp, err := s.client.doResourceAction(ctx, req, &out, ErrJobsWaitInvalid)
+	var body bytes.Buffer
+	resp, err := s.client.doResourceAction(ctx, req, &body, ErrJobsWaitInvalid)
 	if errors.Is(err, ErrJobsWaitInvalid) {
 		return nil, nil, ErrJobsWaitInvalid
 	}
 	if err != nil {
 		return nil, resp, err
 	}
-	if out == nil {
-		return nil, resp, fmt.Errorf("expected job response object")
+	dec := json.NewDecoder(bytes.NewReader(body.Bytes()))
+	var out map[string]json.RawMessage
+	if dec.Decode(&out) != nil || out == nil {
+		return nil, resp, ErrJobsWaitInvalid
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, resp, ErrJobsWaitInvalid
 	}
 	return out, resp, nil
 }
 
-// Wait polls only the identified job using Get. It returns the final raw record
+// Wait polls only the identified job using a wait-specific GET. It returns the final raw record
 // and response. Completion requires progress 100 and state success for the root
 // and every populated child observation. It does not imply resource readiness.
 func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions) (map[string]json.RawMessage, *Response, error) {
@@ -93,6 +99,9 @@ func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions)
 			return last, lastResp, ErrJobsWaitFailed
 		}
 		if status == jobSucceeded {
+			if err := waitCtx.Err(); err != nil {
+				return last, lastResp, waitErr(err)
+			}
 			return last, lastResp, nil
 		}
 		if poll+1 == opts.MaxPolls {
@@ -141,7 +150,7 @@ func boundedJSONArray(raw json.RawMessage, limit int) ([]json.RawMessage, bool) 
 	if _, err := dec.Token(); err != nil {
 		return nil, false
 	}
-	var extra interface{}
+	var extra json.RawMessage
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, false
 	}
@@ -192,7 +201,7 @@ func inspectJob(obj map[string]json.RawMessage, expectedID string, root bool, de
 	}
 	childrenStatus := jobSucceeded
 	if raw, ok := obj["children"]; ok && string(raw) != "null" {
-		children, valid := boundedJSONArray(raw, jobsWaitMaxChildren-*count)
+		children, valid := boundedJSONArray(raw, jobsWaitMaxChildren+1-*count)
 		if !valid {
 			return jobPending, ErrJobsWaitInvalid
 		}
