@@ -2,45 +2,52 @@ name: Tests
 
 on:
   pull_request:
-    paths-ignore:
-      - "README.md"
+  merge_group:
   push:
     branches: [master]
-    paths-ignore:
-      - "README.md"
 
 permissions:
   contents: read
 
 jobs:
   unit-tests:
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
-        go-version: ['1.22']
+        go-version: ['1.22', '1.26.x', '1.27.x']
 
     name: unit tests (go ${{ matrix.go-version }})
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout exact event head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact event head
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
 
       - name: Set up Go ${{ matrix.go-version }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: ${{ matrix.go-version }}
           cache: true
-
-      - name: Set up cache
-        uses: actions/cache@v3
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('go.sum', 'tools/go.sum') }}-${{ matrix.go-version }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
 
       - name: Install tools
         run: make tools
@@ -48,5 +55,90 @@ jobs:
       - name: Lint source code
         run: make lint
 
+      - name: Check formatting and vet both modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t go_files < <(git ls-files '*.go')
+          test -z "$(gofmt -l "${go_files[@]}")"
+          go vet ./...
+          (cd tools && go vet ./...)
+          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
       - name: Run unit tests
+        run: make test
+
+  race-tests:
+    if: github.event_name != 'merge_group'
+    name: race tests (go 1.27.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact event head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact event head
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.27.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+
+      - name: Run race tests
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./...
+
+  merge-integration:
+    if: github.event_name == 'merge_group'
+    name: merge integration (go 1.22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout synthetic merge candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Assert merge-group SHA
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected merge-group SHA $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.22
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.22'
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+
+      - name: Run merge integration tests
         run: make test
