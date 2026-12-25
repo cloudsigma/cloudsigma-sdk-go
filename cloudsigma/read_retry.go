@@ -209,8 +209,12 @@ func retryDelay(p ReadRetryPolicy, attempt int, h http.Header) time.Duration {
 	}
 	raw := strings.TrimSpace(hints[0])
 	var floor time.Duration
-	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil {
-		if seconds > uint64(p.MaxDelay/time.Second) {
+	if len(raw) > 0 && raw[0] >= '0' && raw[0] <= '9' {
+		// The HTTP grammar is decimal digits only. A signed, narrow parse
+		// leaves ample headroom for conversion to nanoseconds, even before
+		// the configured (at most 30 s) delay ceiling is applied.
+		seconds, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || seconds > int64(p.MaxDelay/time.Second) {
 			return -1
 		}
 		floor = time.Duration(seconds) * time.Second

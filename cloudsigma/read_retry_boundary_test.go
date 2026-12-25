@@ -79,3 +79,23 @@ func TestReadRetryCanceledAtDiscardBoundary(t *testing.T) {
 		t.Fatalf("err=%T calls=%d closes=%d", err, calls.Load(), closes.Load())
 	}
 }
+
+func TestReadRetryAfterDecimalBounds(t *testing.T) {
+	policy := ReadRetryPolicy{Attempts: 2, BaseDelay: time.Millisecond, MaxDelay: 30 * time.Second, MaxElapsed: time.Minute}
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"0001", time.Second}, {"30", 30 * time.Second}, {"31", -1},
+		{"+1", -1}, {"-0", -1}, {"1.5", -1}, {"1e3", -1},
+		{"2147483647", -1}, {"2147483648", -1}, {"9223372036854775807", -1},
+		{"9223372036854775808", -1}, {"18446744073709551615", -1},
+		{"18446744073709551616", -1},
+	} {
+		h := make(http.Header)
+		h.Set("Retry-After", tc.raw)
+		if got := retryDelay(policy, 1, h); got != tc.want {
+			t.Errorf("Retry-After %q produced %s, want %s", tc.raw, got, tc.want)
+		}
+	}
+}
