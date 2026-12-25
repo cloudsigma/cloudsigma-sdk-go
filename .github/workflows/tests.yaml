@@ -11,24 +11,23 @@ permissions:
 
 jobs:
   unit-tests:
-    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.22', '1.26.x', '1.27.x']
+        go-version: ['1.22.x', '1.26.x', '1.27.x']
 
     name: unit tests (go ${{ matrix.go-version }})
     steps:
-      - name: Checkout exact event head
+      - name: Checkout exact event candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Assert exact event head
+      - name: Assert exact event candidate
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -44,44 +43,117 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: ${{ matrix.go-version }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/go.sum
+          cache: false
 
-      - name: Install tools
-        run: make tools
-
-      - name: Lint source code
-        run: make lint
+      - name: Record Go version and download/verify modules
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          (cd tools && go mod download && go mod verify)
+          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
 
       - name: Check formatting and vet both modules
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t go_files < <(git ls-files '*.go')
           test -z "$(gofmt -l "${go_files[@]}")"
           go vet ./...
-          (cd tools && go vet ./...)
+          (cd tools && go vet ./tools.go)
           git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
 
-      - name: Run unit tests
+      - name: Run unit and coverage tests
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
         run: make test
 
-  race-tests:
-    if: github.event_name != 'merge_group'
-    name: race tests (go 1.27.x)
+      - name: Verify module manifests unchanged
+        shell: bash
+        run: git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
+  lint:
+    name: lint (go 1.22.x)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Checkout exact event head
+      - name: Checkout exact event candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Assert exact event head
+      - name: Assert exact event candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.22.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.22.x'
+          cache: false
+
+      - name: Record Go version and verify tools module
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          (cd tools && go mod download && go mod verify)
+          (cd tools && go vet ./tools.go)
+          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Install pinned linter
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        run: make tools
+
+      - name: Lint source code
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        run: make lint
+
+      - name: Verify module manifests unchanged
+        shell: bash
+        run: git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
+  race-tests:
+    name: race tests (go 1.27.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact event candidate
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -97,19 +169,34 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.x'
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/go.sum
+          cache: false
 
-      - name: Run race tests
+      - name: Record Go version and verify root modules
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Run uncached CGO race tests
         env:
           CGO_ENABLED: '1'
-        run: go test -race -count=1 ./...
+          GOWORK: off
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env CGO_ENABLED)" = 1
+          go test -race -count=1 ./...
 
   merge-integration:
     if: github.event_name == 'merge_group'
-    name: merge integration (go 1.22)
+    name: merge integration (go 1.22.x)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -131,14 +218,14 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Go 1.22
+      - name: Set up Go 1.22.x
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version: '1.22'
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            tools/go.sum
+          go-version: '1.22.x'
+          cache: false
 
-      - name: Run merge integration tests
+      - name: Run integration tests on synthetic candidate
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
         run: make test

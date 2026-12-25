@@ -2,6 +2,7 @@ name: CodeQL
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - master
@@ -61,7 +62,14 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Record Go version
+        if: matrix.language == 'go'
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        run: go version
 
       - name: Validate Go CodeQL build scope
         if: matrix.language == 'go'
@@ -77,6 +85,9 @@ jobs:
       - name: Build all SDK sources and tests
         if: matrix.language == 'go'
         shell: bash
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
         run: |
           set -euo pipefail
           go build -a ./...
