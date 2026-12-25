@@ -48,6 +48,18 @@ client := cloudsigma.NewClient(cred,
 )
 ```
 
+### Opt-in bounded read retries
+
+Retries are disabled by default. For a single operation, wrap its context with
+`cloudsigma.WithReadRetry(ctx, cloudsigma.ReadRetryPolicy{Attempts: 3,
+MaxElapsed: 10 * time.Second, BaseDelay: 100 * time.Millisecond,
+MaxDelay: 2 * time.Second})`. The policy applies only to bodyless GET/HEAD
+requests made through `Client.Do`, for selected transient status codes and
+pre-response network timeouts/errors. It does not retry writes, redirects,
+action/auth/transfer paths, response decoding failures, or midstream body reads.
+`MaxElapsed` covers retries and response consumption; custom transports and
+bodies must honor request contexts for cancellation to interrupt their I/O.
+
 ### Examples
 
 List all servers for the user.
