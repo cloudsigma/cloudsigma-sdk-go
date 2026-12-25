@@ -27,9 +27,10 @@ var (
 )
 
 const (
-	jobsWaitMaxPolls    = 1000
-	jobsWaitMaxChildren = 256
-	jobsWaitMaxDepth    = 16
+	jobsWaitMaxPolls         = 1000
+	jobsWaitMaxChildren      = 256
+	jobsWaitMaxResponseBytes = 1 << 20
+	jobsWaitMaxDepth         = 16
 )
 
 // getForWait preserves the wait-only request construction, credentials and
@@ -42,15 +43,18 @@ func (s *JobsService) getForWait(ctx context.Context, id string) (map[string]jso
 	if err != nil {
 		return nil, nil, err
 	}
-	var body bytes.Buffer
-	resp, err := s.client.doResourceAction(ctx, req, &body, ErrJobsWaitInvalid)
+	limited := &jobsWaitBodyLimit{max: jobsWaitMaxResponseBytes}
+	resp, err := s.client.doJobsWait(ctx, req, limited)
+	if limited.oversized {
+		return nil, resp, ErrJobsWaitInvalid
+	}
 	if errors.Is(err, ErrJobsWaitInvalid) {
 		return nil, nil, ErrJobsWaitInvalid
 	}
 	if err != nil {
 		return nil, resp, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(body.Bytes()))
+	dec := json.NewDecoder(bytes.NewReader(limited.buf.Bytes()))
 	var out map[string]json.RawMessage
 	if dec.Decode(&out) != nil || out == nil {
 		return nil, resp, ErrJobsWaitInvalid
@@ -116,6 +120,81 @@ func (s *JobsService) Wait(ctx context.Context, id string, opts JobsWaitOptions)
 		}
 	}
 	return last, lastResp, ErrJobsWaitExhausted
+}
+
+type jobsWaitBodyLimit struct {
+	buf       bytes.Buffer
+	max       int64
+	oversized bool
+}
+
+func (b *jobsWaitBodyLimit) Write(p []byte) (int, error) {
+	if int64(b.buf.Len()+len(p)) > b.max {
+		b.oversized = true
+		return 0, ErrJobsWaitInvalid
+	}
+	return b.buf.Write(p)
+}
+
+func (c *Client) doJobsWait(ctx context.Context, req *http.Request, dst *jobsWaitBodyLimit) (*Response, error) {
+	httpClient := c.guardedHTTPClient()
+	httpClient.Transport = resourceActionTransport{next: jobsWaitTransport{next: httpClient.Transport, dst: dst}, refusal: ErrJobsWaitInvalid}
+	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return ErrJobsWaitInvalid }
+	resp, err := c.do(ctx, req, dst, httpClient)
+	if errors.Is(err, ErrJobsWaitInvalid) {
+		return nil, ErrJobsWaitInvalid
+	}
+	return resp, err
+}
+
+type jobsWaitTransport struct {
+	next http.RoundTripper
+	dst  *jobsWaitBodyLimit
+}
+
+func (t jobsWaitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r, err := t.next.RoundTrip(req)
+	if err != nil || r == nil || r.Body == nil {
+		return r, err
+	}
+	if r.ContentLength > jobsWaitMaxResponseBytes {
+		t.dst.oversized = true
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(bytes.NewReader(nil))
+		return r, nil
+	}
+	r.Body = &jobsWaitReadCloser{body: r.Body, dst: t.dst, remaining: jobsWaitMaxResponseBytes}
+	return r, nil
+}
+
+type jobsWaitReadCloser struct {
+	body      io.ReadCloser
+	dst       *jobsWaitBodyLimit
+	remaining int64
+}
+
+func (r *jobsWaitReadCloser) Close() error { return r.body.Close() }
+
+func (r *jobsWaitReadCloser) Read(p []byte) (int, error) {
+	if r.dst.oversized {
+		return 0, ErrJobsWaitInvalid
+	}
+	if r.remaining > 0 {
+		if int64(len(p)) > r.remaining {
+			p = p[:r.remaining]
+		}
+		n, err := r.body.Read(p)
+		r.remaining -= int64(n)
+		return n, err
+	}
+	// Exactly max bytes were consumed. Probe one byte, never retain it.
+	var probe [1]byte
+	n, err := r.body.Read(probe[:])
+	if n > 0 {
+		r.dst.oversized = true
+		return 0, ErrJobsWaitInvalid
+	}
+	return 0, err
 }
 
 type jobWaitStatus uint8
