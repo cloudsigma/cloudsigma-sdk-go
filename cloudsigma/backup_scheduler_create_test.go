@@ -69,7 +69,7 @@ func TestBackupSchedulerCreateContract(t *testing.T) {
 func TestBackupSchedulerCreateOptionalPresenceAndRawPrecision(t *testing.T) {
 	var calls atomic.Int32
 	input := schedulerCreateInput()
-	initial := json.RawMessage(`false`)
+	initial := json.RawMessage(`{"enabled":false}`)
 	remote := json.RawMessage(`"remote-1"`)
 	tags := json.RawMessage(`[]`)
 	meta := json.RawMessage(`{"count":9007199254740993}`)
@@ -81,7 +81,7 @@ func TestBackupSchedulerCreateOptionalPresenceAndRawPrecision(t *testing.T) {
 		if err := json.Unmarshal(b, &got); err != nil {
 			t.Fatal(err)
 		}
-		for key, want := range map[string]string{"initial_backup": `false`, "remote_location": `"remote-1"`, "tags": `[]`, "meta": `{"count":9007199254740993}`} {
+		for key, want := range map[string]string{"initial_backup": `{"enabled":false}`, "remote_location": `"remote-1"`, "tags": `[]`, "meta": `{"count":9007199254740993}`} {
 			if string(got[key]) != want {
 				t.Errorf("%s=%s, want %s", key, got[key], want)
 			}
@@ -102,7 +102,31 @@ func TestBackupSchedulerCreateRejectsInvalidWithoutDispatch(t *testing.T) {
 		calls.Add(1)
 		return schedulerCreateResponse(201, `{}`), nil
 	})
-	for _, v := range []*BackupSchedulerCreateRequest{nil, {}, func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.Type = "other"; return x }(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.RetentionPolicy = nil; return x }(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.IncrementalBackup = nil; return x }()} {
+	for _, v := range []*BackupSchedulerCreateRequest{nil, {}, func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.Type = "other"; return x }(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.RetentionPolicy = nil; return x }(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.RetentionPolicy = map[string]json.RawMessage{}
+		return x
+	}(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.RetentionPolicy = map[string]json.RawMessage{"x": json.RawMessage(`null`)}
+		return x
+	}(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.IncrementalBackup = nil; return x }(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.IncrementalBackup = map[string]json.RawMessage{}
+		return x
+	}(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.IncrementalBackup = map[string]json.RawMessage{"x": json.RawMessage(`null`)}
+		return x
+	}(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.InitialBackup = ptrJSON(`false`)
+		return x
+	}(), func() *BackupSchedulerCreateRequest {
+		x := schedulerCreateInput()
+		x.RemoteLocation = ptrJSON(`{"name":"r"}`)
+		return x
+	}(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.Tags = ptrJSON(`{}`); return x }(), func() *BackupSchedulerCreateRequest { x := schedulerCreateInput(); x.Meta = ptrJSON(`[]`); return x }()} {
 		if _, _, err := c.BackupSchedulers.Create(context.Background(), v); err == nil {
 			t.Fatal("expected validation error")
 		}
@@ -117,14 +141,59 @@ func TestBackupSchedulerCreateAcknowledgementBoundary(t *testing.T) {
 		status int
 		body   string
 		ok     bool
-	}{{201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, true}, {200, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, false}, {201, `null`, false}, {201, `{}`, false}, {201, `{"objects":[]}`, false}, {201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"},{"uuid":"16a910a3-7a04-409a-827e-265b7af8116b"}]}`, false}, {201, `{"objects":[null]}`, false}, {201, `{"objects":[{"uuid":"bad/id"}]}`, false}, {201, `{"objects":[{"uuid":9007199254740993}]}`, false}} {
-		c := schedulerCreateClient(func(*http.Request) (*http.Response, error) { return schedulerCreateResponse(tc.status, tc.body), nil })
+	}{{201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, true}, {200, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, false}, {201, `null`, false}, {201, `{}`, false}, {201, `{"objects":[]}`, false}, {201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"},{"uuid":"16a910a3-7a04-409a-827e-265b7af8116b"}]}`, false}, {201, `{"objects":[null]}`, false}, {201, `{"objects":[{"uuid":"bad/id"}]}`, false}, {201, `{"objects":[{"uuid":9007199254740993}]}`, false}, {201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]} trailing`, false}, {201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]} {}`, false}, {201, `{"objects":[],"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, false}, {201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e","uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, false}, {201, `{"objects":[{"UUID":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`, false}} {
+		var calls atomic.Int32
+		c := schedulerCreateClient(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return schedulerCreateResponse(tc.status, tc.body), nil
+		})
 		_, _, err := c.BackupSchedulers.Create(context.Background(), schedulerCreateInput())
-		if (err == nil) != tc.ok {
-			t.Errorf("status=%d body=%s err=%v", tc.status, tc.body, err)
+		var typed *BackupSchedulerCreateError
+		if (err == nil) != tc.ok || (err != nil && !errors.As(err, &typed)) || calls.Load() != 1 {
+			t.Errorf("status=%d body=%s calls=%d err=%v", tc.status, tc.body, calls.Load(), err)
 		}
 	}
 }
+
+func TestBackupSchedulerCreateOptionalShapesAndMalformedResponseContext(t *testing.T) {
+	for _, tc := range []struct{ name, initial, remote, tags, meta string }{
+		{"objects", `{"enabled":false}`, `"ZRH"`, `["monthly"]`, `{"count":0}`},
+		{"empty collections", `{"rules":[]}`, `""`, `[]`, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := schedulerCreateInput()
+			input.InitialBackup, input.RemoteLocation, input.Tags, input.Meta = ptrJSON(tc.initial), ptrJSON(tc.remote), ptrJSON(tc.tags), ptrJSON(tc.meta)
+			c := schedulerCreateClient(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Accept") == "" || r.Header.Get("Content-Type") == "" {
+					t.Error("missing standard JSON headers")
+				}
+				return schedulerCreateResponse(201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`), nil
+			})
+			if _, _, err := c.BackupSchedulers.Create(context.Background(), input); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	body := &schedulerCreateTrackedBody{Reader: strings.NewReader(`{"objects":[{"uuid":"not-real"}]}`)}
+	c := schedulerCreateClient(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 201, Header: make(http.Header), Body: body}, nil
+	})
+	_, resp, err := c.BackupSchedulers.Create(context.Background(), schedulerCreateInput())
+	var typed *BackupSchedulerCreateError
+	if !errors.As(err, &typed) || resp == nil || resp.StatusCode != 201 || body.closes != 1 {
+		t.Fatalf("resp=%v err=%v closes=%d", resp, err, body.closes)
+	}
+	if strings.Contains(err.Error(), "not-real") {
+		t.Fatalf("error leaked response contents: %v", err)
+	}
+}
+
+type schedulerCreateTrackedBody struct {
+	*strings.Reader
+	closes int
+}
+
+func (b *schedulerCreateTrackedBody) Close() error { b.closes++; return nil }
 
 func TestBackupSchedulerCreateRedirectRefusalAndSingleDispatch(t *testing.T) {
 	for _, code := range []int{301, 302, 303, 307, 308} {
@@ -155,7 +224,54 @@ func TestBackupSchedulerCreateCancellation(t *testing.T) {
 		return nil, r.Context().Err()
 	})
 	_, _, err := c.BackupSchedulers.Create(ctx, schedulerCreateInput())
+	if !errors.Is(err, context.Canceled) || calls.Load() != 0 {
+		t.Fatalf("calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+func ptrJSON(s string) *json.RawMessage { v := json.RawMessage(s); return &v }
+
+func TestBackupSchedulerCreateCancellationAfterSendIsNotRetried(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int32
+	c := schedulerCreateClient(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		cancel()
+		return nil, r.Context().Err()
+	})
+	_, _, err := c.BackupSchedulers.Create(ctx, schedulerCreateInput())
 	if !errors.Is(err, context.Canceled) || calls.Load() != 1 {
+		t.Fatalf("calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+func TestBackupSchedulerCreateRemoteBackupWireExample(t *testing.T) {
+	input := schedulerCreateInput()
+	input.Type = BackupSchedulerTypeBackup
+	input.RemoteLocation = ptrJSON(`"synthetic-remote"`)
+	input.Tags = ptrJSON(`["monthly"]`)
+	var calls atomic.Int32
+	c := schedulerCreateClient(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/api/2.0/backupschedulers/" || r.Header.Get("Accept") == "" || r.Header.Get("Content-Type") == "" {
+			t.Errorf("wire request: %s %s headers=%v", r.Method, r.URL, r.Header)
+		}
+		b, _ := io.ReadAll(r.Body)
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got["type"]) != `"backup"` || string(got["remote_location"]) != `"synthetic-remote"` || string(got["is_default"]) != "false" || string(got["enable_backup_policy_notifications"]) != "false" {
+			t.Errorf("unexpected body %s", b)
+		}
+		for _, forbidden := range []string{"owner", "grantees", "permissions", "uuid"} {
+			if _, ok := got[forbidden]; ok {
+				t.Errorf("unexpected field %s", forbidden)
+			}
+		}
+		return schedulerCreateResponse(201, `{"objects":[{"uuid":"14a89b65-c1a4-40e2-b7b2-193214ca1f0e"}]}`), nil
+	})
+	if _, _, err := c.BackupSchedulers.Create(context.Background(), input); err != nil || calls.Load() != 1 {
 		t.Fatalf("calls=%d err=%v", calls.Load(), err)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 )
 
 // BackupSchedulerType identifies the kind of scheduled recovery point.
@@ -48,6 +50,21 @@ var ErrBackupSchedulerCreateRedirect = errors.New("backup scheduler create redir
 // have been accepted, so callers should reconcile with a read before retrying.
 type BackupSchedulerCreateError struct{ Reason string }
 
+type schedulerAckWriter struct {
+	bytes.Buffer
+	overflow bool
+}
+
+func (w *schedulerAckWriter) Write(p []byte) (int, error) {
+	if len(p) > maxBackupSchedulerCreateAckBytes-w.Len() {
+		w.overflow = true
+		return 0, fmt.Errorf("acknowledgement exceeds size limit")
+	}
+	return w.Buffer.Write(p)
+}
+
+const maxBackupSchedulerCreateAckBytes = 1 << 20
+
 func (e *BackupSchedulerCreateError) Error() string {
 	return "backup scheduler create acknowledgement: " + e.Reason
 }
@@ -58,6 +75,9 @@ func (e *BackupSchedulerCreateError) Error() string {
 // A returned scheduler confirms HTTP 201 with exactly one object and a usable
 // ID; acceptance does not indicate that scheduling is running or ready.
 func (s *BackupSchedulersService) Create(ctx context.Context, input *BackupSchedulerCreateRequest) (BackupScheduler, *Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if err := validateBackupSchedulerCreate(input); err != nil {
 		return nil, nil, err
 	}
@@ -69,13 +89,23 @@ func (s *BackupSchedulersService) Create(ctx context.Context, input *BackupSched
 	if err != nil {
 		return nil, nil, err
 	}
-	var raw json.RawMessage
-	resp, err := s.client.doResourceAction(ctx, req, &raw, ErrBackupSchedulerCreateRedirect)
+	var capture schedulerAckWriter
+	resp, err := s.client.doResourceAction(ctx, req, &capture, ErrBackupSchedulerCreateRedirect)
 	if err != nil {
+		if capture.overflow {
+			return nil, resp, &BackupSchedulerCreateError{Reason: "unreadable or oversized acknowledgement"}
+		}
 		return nil, resp, err
 	}
 	if resp == nil || resp.StatusCode != http.StatusCreated {
 		return nil, resp, &BackupSchedulerCreateError{Reason: "expected HTTP 201 Created"}
+	}
+	if capture.overflow {
+		return nil, resp, &BackupSchedulerCreateError{Reason: "unreadable or oversized acknowledgement"}
+	}
+	raw := capture.Bytes()
+	if err := strictSchedulerJSON(raw); err != nil {
+		return nil, resp, &BackupSchedulerCreateError{Reason: "invalid JSON response"}
 	}
 	var root struct {
 		Objects []json.RawMessage `json:"objects"`
@@ -124,7 +154,7 @@ func validateBackupSchedulerCreate(v *BackupSchedulerCreateRequest) error {
 		name  string
 		value *json.RawMessage
 	}{{"initial_backup", v.InitialBackup}, {"remote_location", v.RemoteLocation}, {"tags", v.Tags}, {"meta", v.Meta}} {
-		if field.value != nil && !json.Valid(*field.value) {
+		if field.value != nil && !schedulerOptionalShape(field.name, *field.value) {
 			return fmt.Errorf("backup scheduler %s must be valid JSON", field.name)
 		}
 	}
@@ -132,11 +162,94 @@ func validateBackupSchedulerCreate(v *BackupSchedulerCreateRequest) error {
 		name  string
 		value map[string]json.RawMessage
 	}{{"retention_policy", v.RetentionPolicy}, {"incremental_backup", v.IncrementalBackup}} {
+		if len(pair.value) == 0 {
+			return fmt.Errorf("backup scheduler %s must not be empty", pair.name)
+		}
 		for key, value := range pair.value {
-			if key == "" || !json.Valid(value) {
+			if key == "" || !json.Valid(value) || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				return fmt.Errorf("backup scheduler %s contains invalid JSON field", pair.name)
 			}
 		}
+	}
+	return nil
+}
+
+func schedulerOptionalShape(name string, raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if !json.Valid(trimmed) || len(trimmed) == 0 {
+		return false
+	}
+	switch name {
+	case "initial_backup", "meta":
+		return trimmed[0] == '{'
+	case "remote_location":
+		return trimmed[0] == '"'
+	case "tags":
+		return trimmed[0] == '['
+	}
+	return false
+}
+
+// strictSchedulerJSON requires one complete JSON value and rejects duplicate
+// object keys at every depth, avoiding encoding/json's last-key-wins behavior.
+func strictSchedulerJSON(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := consumeSchedulerJSON(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("extra JSON content")
+	}
+	return nil
+}
+
+func consumeSchedulerJSON(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyToken, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return fmt.Errorf("non-string key")
+			}
+			canonical := strings.ToLower(key)
+			if _, exists := seen[canonical]; exists {
+				return fmt.Errorf("duplicate key")
+			}
+			seen[canonical] = struct{}{}
+			if err := consumeSchedulerJSON(dec); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil || end != json.Delim('}') {
+			return fmt.Errorf("unterminated object")
+		}
+	case '[':
+		for dec.More() {
+			if err := consumeSchedulerJSON(dec); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil || end != json.Delim(']') {
+			return fmt.Errorf("unterminated array")
+		}
+	default:
+		return fmt.Errorf("unexpected delimiter")
 	}
 	return nil
 }

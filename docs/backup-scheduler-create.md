@@ -1,6 +1,6 @@
 # Backup scheduler creation compatibility note
 
-`BackupSchedulers.Create` sends exactly one bare configuration object as JSON to `POST /backupschedulers/`. This is the shape labeled “JSON Payload” by the linked scheduler configuration guides. The main API page’s creation response fixture accessor (`objects.0`) is an inconsistent signal and its request fixture was unavailable during this audit. No envelope fallback or second POST is attempted.
+`BackupSchedulers.Create` sends exactly one bare configuration object as JSON to `POST /backupschedulers/`. The linked scheduler configuration guides show each POST followed by a “JSON Payload” object, which is the basis for this choice. Separately, the main API page declares an `objects` response and its Sphinx request directive selects `objects.0` from the request fixture; that selector describes the fixture object passed to the request, not a response envelope. The fixture itself was unavailable during this audit. No envelope fallback or second POST is attempted.
 
 This wire choice is offline-only pending an independently authorized CloudSigma NEXT trial. A response is returned as a confirmed creation only when status is exactly 201 and the response contains exactly one object with a syntactically valid UUID. A malformed acknowledgement leaves outcome uncertain; reconcile by a read before considering any retry. HTTP acceptance does not mean the scheduler is ready or has run. Create does not attach a drive, enable flags implicitly, invent remote location values, or poll.
 
