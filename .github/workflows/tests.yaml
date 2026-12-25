@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: sdk-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
@@ -45,42 +53,31 @@ jobs:
           go-version: ${{ matrix.go-version }}
           cache: false
 
-      - name: Record Go version and download/verify modules
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
+      - name: Record Go version and verify SDK dependencies
         shell: bash
         run: |
           set -euo pipefail
           go version
           go mod download
           go mod verify
-          (cd tools && go mod download && go mod verify)
-          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
-      - name: Check formatting and vet both modules
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
+      - name: Vet SDK
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t go_files < <(git ls-files '*.go')
-          test -z "$(gofmt -l "${go_files[@]}")"
           go vet ./...
-          (cd tools && go vet ./tools.go)
-          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
       - name: Run unit and coverage tests
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         run: make test
 
       - name: Verify module manifests unchanged
         shell: bash
-        run: git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+        run: git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
+  # The pinned golangci-lint toolchain targets Go 1.22. Runtime compatibility
+  # is independent of the tooling module and is tested above on every line.
   lint:
     name: lint (go 1.22.x)
     runs-on: ubuntu-latest
@@ -112,9 +109,6 @@ jobs:
           cache: false
 
       - name: Record Go version and verify tools module
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         shell: bash
         run: |
           set -euo pipefail
@@ -123,23 +117,29 @@ jobs:
           go mod verify
           (cd tools && go mod download && go mod verify)
           (cd tools && go vet ./tools.go)
-          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Check formatting of tracked Go files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git ls-files -z -- '*.go' > "$RUNNER_TEMP/go-files"
+          test -s "$RUNNER_TEMP/go-files"
+          xargs -0 gofmt -l -- < "$RUNNER_TEMP/go-files" > "$RUNNER_TEMP/unformatted"
+          if [[ -s "$RUNNER_TEMP/unformatted" ]]; then
+            cat "$RUNNER_TEMP/unformatted"
+            exit 1
+          fi
 
       - name: Install pinned linter
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         run: make tools
 
       - name: Lint source code
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         run: make lint
 
       - name: Verify module manifests unchanged
         shell: bash
-        run: git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+        run: git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
   race-tests:
     name: race tests (go 1.27.x)
@@ -172,30 +172,26 @@ jobs:
           cache: false
 
       - name: Record Go version and verify root modules
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         shell: bash
         run: |
           set -euo pipefail
           go version
           go mod download
           go mod verify
-          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
       - name: Run uncached CGO race tests
         env:
           CGO_ENABLED: '1'
-          GOWORK: off
-          GOTOOLCHAIN: local
         shell: bash
         run: |
           set -euo pipefail
           test "$(go env CGO_ENABLED)" = 1
           go test -race -count=1 ./...
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
   merge-integration:
-    if: github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: merge integration (go 1.22.x)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -206,7 +202,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Assert merge-group SHA
+      - name: Assert synthetic merge SHA
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -214,7 +210,7 @@ jobs:
           set -euo pipefail
           actual=$(git rev-parse HEAD)
           if [[ "$actual" != "$EXPECTED_SHA" ]]; then
-            echo "Expected merge-group SHA $EXPECTED_SHA, got $actual" >&2
+            echo "Expected synthetic merge SHA $EXPECTED_SHA, got $actual" >&2
             exit 1
           fi
 
@@ -225,7 +221,11 @@ jobs:
           cache: false
 
       - name: Run integration tests on synthetic candidate
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
-        run: make test
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          make test
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum

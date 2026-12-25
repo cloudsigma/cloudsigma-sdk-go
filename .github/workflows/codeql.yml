@@ -36,6 +36,8 @@ jobs:
     env:
       # CodeQL excludes Go test files unless this extractor option is enabled.
       CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
 
     steps:
       - name: Checkout exact event head
@@ -66,9 +68,6 @@ jobs:
 
       - name: Record Go version
         if: matrix.language == 'go'
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         run: go version
 
       - name: Validate Go CodeQL build scope
@@ -85,15 +84,13 @@ jobs:
       - name: Build all SDK sources and tests
         if: matrix.language == 'go'
         shell: bash
-        env:
-          GOWORK: off
-          GOTOOLCHAIN: local
         run: |
           set -euo pipefail
           go build -a ./...
           go test -a -c -tags cloudsigma_guard_audit \
             -o "$RUNNER_TEMP/cloudsigma-sdk-go.test" ./cloudsigma
           (cd tools && go build -a ./tools.go)
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
