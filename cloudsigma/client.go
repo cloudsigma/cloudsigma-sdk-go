@@ -34,9 +34,10 @@ type Client struct {
 	baseURL     *url.URL
 	endpointErr error
 
-	httpClient   *http.Client // HTTP client used to communicate with the API.
-	credProvider CredentialsProvider
-	userAgent    string // User agent used when communicating with the CloudSigma API.
+	httpClient    *http.Client // HTTP client used to communicate with the API.
+	credProvider  CredentialsProvider
+	userAgent     string // User agent used when communicating with the CloudSigma API.
+	safeHTTPError bool
 
 	common service // Reuse a single struct instead of allocating one for each service on the heap.
 
@@ -159,6 +160,12 @@ func WithUserAgent(userAgent string) ClientOption {
 	return func(client *Client) {
 		client.userAgent = userAgent
 	}
+}
+
+// WithSafeHTTPError enables bounded, status-only errors for non-2xx HTTP
+// responses from Client.Do. It does not change standalone CheckResponse.
+func WithSafeHTTPError() ClientOption {
+	return func(client *Client) { client.safeHTTPError = true }
 }
 
 // NewClient returns a new CloudSigma API client.
@@ -320,7 +327,11 @@ func (c *Client) do(ctx context.Context, req *http.Request, v interface{}, httpC
 	}()
 
 	response := newResponse(resp)
-	err = checkResponseContext(ctx, response)
+	if c.safeHTTPError {
+		err = checkSafeHTTPResponse(ctx, response)
+	} else {
+		err = checkResponseContext(ctx, response)
+	}
 	if err != nil {
 		return response, err
 	}
