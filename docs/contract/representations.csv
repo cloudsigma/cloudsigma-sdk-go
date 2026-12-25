@@ -1,0 +1,175 @@
+operation,format,disposition,handling,live
+DELETE /acls/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /backupschedulers/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /backupschedulers/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /bservers/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /drives/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /drives/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /driveusers/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /keypairs/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /notification_contacts/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /remotesnapshots/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /remotesnapshots/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /servers/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /snapshots/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /snapshots/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /tags/{uuid}/,no-content,partial,204 alone is not proof of absence,unverified
+DELETE /virtual_routers/{uuid}/,no-content,missing,204 alone is not proof of absence,unverified
+GET /acls/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /acls/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /backupschedulers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /backupschedulers/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /backupschedulers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /balance/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /bservers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /bservers/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /bservers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /burstusage/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /capabilities/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /currentusage/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /dailyburstusage/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /discount/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/availability_groups/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/availability_groups/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /drives/{uuid}/download/,application/octet-stream,partial,"identity, full body only",unverified
+GET /driveusers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /driveusers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /global_context/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /groupedsubscriptions/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /ips/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /ips/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /ips/{address}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /jobs/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /jobs/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /keypairs/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /keypairs/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /ledger/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /libdrives/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /libdrives/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /licenses/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /locations/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /logs/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /logs/schema/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /notification_contacts/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /notification_preferences/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /pricing/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /profile/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /pubkeys/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /remotesnapshots/,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /remotesnapshots/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /remotesnapshots/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /servers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /servers/availability_groups/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /servers/availability_groups/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /servers/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /servers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /snapshots/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /snapshots/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /snapshots/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /subscriptions/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /tags/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /tags/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /tags/{uuid}/{resource_type}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /usage/,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /virtual_routers/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/detail/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/packages/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/schema/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/application-catalogue/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/backups/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/domain-filtering/report/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/ha/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/ipsec/capabilities/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/ipsec/status/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/openvpn/profile/,application/x-openvpn-profile,missing,"private attachment, JSON error is not a profile",unverified
+GET /virtual_routers/{uuid}/policy-objects/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/resource-profile/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/routing/status/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/service-capabilities/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/traffic-reporting/,json,missing,router guides specify JSON,unverified
+GET /virtual_routers/{uuid}/traffic-reporting/events/,json,missing,cursor and gap fields,unverified
+GET /virtual_routers/{uuid}/traffic-reporting/events/,ndjson,missing,cursor and gap response headers,unverified
+GET /virtual_routers/{uuid}/traffic-reporting/events/,csv,missing,cursor and gap response headers,unverified
+GET /virtual_routers/{uuid}/traffic-reporting/summary/,json,missing,router guides specify JSON,unverified
+GET /vlans/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /vlans/detail/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /vlans/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+GET /vmware_servers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+OPTIONS /{resource}/,Allow header,generic-only,resource dependent,unverified
+POST /accounts/action/?do=authenticate_asynchronous,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /accounts/action/?do=check_login,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /accounts/action/?do=check_login_with_return_uuid,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /accounts/action/?do=create,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /accounts/action/?do=login,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /accounts/action/?do=logout,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /acls/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /backupschedulers/,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /bservers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /bservers/{uuid}/action/?do=start,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /bservers/{uuid}/action/?do=stop,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /drives/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /drives/upload/,unspecified,missing,request is a raw octet stream; response needs provider evidence,unverified
+POST /drives/{uuid}/action/?do=clone,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /drives/{uuid}/action/?do=resize,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /drives/{uuid}/action/?do=set_scheduler,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /driveusers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /global_context/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /keypairs/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /libdrives/{uuid}/action/?do=clone,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /notification_contacts/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /remotesnapshots/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /remotesnapshots/{uuid}/action/?do=clone,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=clone,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=close_console,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=close_vnc,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=open_console,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=open_vnc,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=shutdown,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=start,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /servers/{uuid}/action/?do=stop,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /snapshots/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /snapshots/{uuid}/action/?do=clone,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /subscriptioncalculator/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /subscriptioncalculator/{id}/action/?do=extend,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /subscriptions/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /subscriptions/{id}/action/?do=auto_renew,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /subscriptions/{id}/action/?do=extend,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /tags/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+POST /virtual_routers/,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=add_ipsec_tunnel,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=add_nat_address_forward,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=add_openvpn_user,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=bind_subscription,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=create_backup,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=delete_backup,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_ipsec_tunnel,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=remove_ipsec_tunnel,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=remove_nat_address_forward,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=remove_openvpn_user,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=restore_backup,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=start,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/action/?do=stop,json,missing,router guides specify JSON,unverified
+POST /virtual_routers/{uuid}/ha/ body.action=reconcile,json,missing,router guides specify JSON,unverified
+PUT /acls/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /backupschedulers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /bservers/{uuid}/,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /drives/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /driveusers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /ips/{address}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /keypairs/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /notification_contacts/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /notification_preferences/,json,missing,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /profile/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /remotesnapshots/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /servers/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /snapshots/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /tags/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified
+PUT /virtual_routers/{uuid}/,json,missing,router guides specify JSON,unverified
+PUT /virtual_routers/{uuid}/traffic-reporting/,json,missing,router guides specify JSON,unverified
+PUT /vlans/{uuid}/,json,partial,default; 2xx empty bodies and action acknowledgements need separate checks,unverified

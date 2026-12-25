@@ -1,0 +1,40 @@
+guide,pre_index,reason
+accounts,4,not strict JSON
+accounts,10,not strict JSON
+backup_schedulers,16,not strict JSON
+burst_usage,2,not strict JSON
+capabilities,2,nonstandard HTTP framing
+capabilities,4,not strict JSON
+capabilities,6,not strict JSON
+capabilities,7,not strict JSON
+capabilities,9,not strict JSON
+drives,20,not strict JSON
+drives,24,not strict JSON
+keypairs,5,not strict JSON
+keypairs,15,not strict JSON
+remote_snapshots,1,remote guide shows local route; no cross-credit
+remote_snapshots,2,remote guide shows local route; no cross-credit
+remote_snapshots,3,remote guide shows local route; no cross-credit
+remote_snapshots,4,remote guide shows local route; no cross-credit
+remote_snapshots,5,remote guide shows local route; no cross-credit
+remote_snapshots,6,remote guide shows local route; no cross-credit
+remote_snapshots,7,remote guide shows local route; no cross-credit
+remote_snapshots,8,remote guide shows local route; no cross-credit
+remote_snapshots,9,remote guide shows local route; no cross-credit
+remote_snapshots,10,remote guide shows local route; no cross-credit
+remote_snapshots,11,remote guide shows local route; no cross-credit
+remote_snapshots,13,not strict JSON
+remote_snapshots,15,remote guide shows local route; no cross-credit
+remote_snapshots,16,remote guide shows local route; no cross-credit
+remote_snapshots,17,remote guide shows local route; no cross-credit
+remote_snapshots,18,remote guide shows local route; no cross-credit
+remote_snapshots,21,not strict JSON
+servers,16,"post-delete inventory, not a deletion result"
+servers,20,"post-delete inventory, not a deletion result"
+servers,39,not strict JSON
+servers,40,not strict JSON
+servers,41,not strict JSON
+servers,42,not strict JSON
+servers_vmware,2,not strict JSON
+snapshots,13,not strict JSON
+snapshots,21,not strict JSON

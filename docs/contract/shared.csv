@@ -1,0 +1,13 @@
+scope,selector,status,source,rationale
+request and response,application/xml,missing,https://docs.cloudsigma.com/en/latest/general.html#data-format-content-types,Global XML negotiation is documented. No named XML codec; endpoint acceptance not inferred from global guidance.
+request and response,application/json,partial,https://docs.cloudsigma.com/en/latest/general.html#data-format-content-types,"Default SDK representation, per-operation evidence in representations.csv."
+response,GET format=json|xml,generic-only,https://docs.cloudsigma.com/en/latest/general.html#data-format-content-types,Manual query override discouraged for programmatic requests.
+response,gzip,partial,https://docs.cloudsigma.com/en/latest/general.html#content-compression,Default Go HTTP transport conditional decompression; custom transports may differ.
+identity,Basic,partial,https://docs.cloudsigma.com/en/latest/general.html#http-basic-auth,Credential provider; no inherited NEXT authorization.
+identity,Digest,missing,https://docs.cloudsigma.com/en/latest/general.html#digest-access-authentication,Opt-in challenge handling not supplied.
+identity,sessionid and CSRF,partial,https://docs.cloudsigma.com/en/latest/general.html#cookie-based-authentication,Caller-owned client/cookie use possible; no complete login or CSRF lifecycle.
+adjacent protocol,websocket /2.0/websocket,missing,https://docs.cloudsigma.com/en/latest/async.html#information,Events require asynchronous authentication. Not a REST operation.
+adjacent protocol,VM serial context,out-of-scope,https://docs.cloudsigma.com/en/latest/server_context.html#server-context-protocol,"Guest serial I/O, not the global context HTTP service."
+documentation,OmniFabric,out-of-scope,https://docs.cloudsigma.com/en/latest/omni_fabric.html#omnifabric,"Overview and migration guide, no discrete public operation declared."
+response,global error fields,partial,https://docs.cloudsigma.com/en/latest/general.html#response-status-codes,"Unbounded error read, provider details and URL in error string; guard/limit before release."
+list resources,limit offset filtering,partial,https://docs.cloudsigma.com/en/latest/general.html#filtering,Options differ by resource; traversal and cursor exhaustion are not automatic.

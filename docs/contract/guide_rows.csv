@@ -1,0 +1,185 @@
+guide,section,table,heading,field_group,declared_type,documentation
+backup_schedulers_field_reference,required-fields,1,Field,type,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,name,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,is_enabled,boolean,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,is_default,boolean,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,enable_backup_policy_notifications,boolean,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,enable_retention_policy_notifications,boolean,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,retention_policy,object,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,incremental_backup,object,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,required-fields,1,Field,user_timezone,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#required-fields
+backup_schedulers_field_reference,optional-fields,2,Field,manual_incremental_backup,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#optional-fields
+backup_schedulers_field_reference,optional-fields,2,Field,initial_backup,object,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#optional-fields
+backup_schedulers_field_reference,optional-fields,2,Field,remote_location,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#optional-fields
+backup_schedulers_field_reference,optional-fields,2,Field,meta,dict,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#optional-fields
+backup_schedulers_field_reference,optional-fields,2,Field,tags,list,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#optional-fields
+backup_schedulers_field_reference,incremental-backup,4,Field,day_of_week,list[string],https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,day_of_month,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,month,string/list,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,hour,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,minute,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,repeat,dict,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,incremental-backup,4,Field,start_time / end_time,object,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#incremental-backup
+backup_schedulers_field_reference,retention-policy-rules,5,Field,period,string,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#retention-policy-rules
+backup_schedulers_field_reference,retention-policy-rules,5,Field,quantity,integer,https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#retention-policy-rules
+backup_schedulers_field_reference,retention-policy-rules,5,Field,time_option,integer (optional),https://docs.cloudsigma.com/en/latest/backup_schedulers_field_reference.html#retention-policy-rules
+backup_schedulers_notifications,notification-types,1,Name,backup_scheduler_creation,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#notification-types
+backup_schedulers_notifications,notification-types,1,Name,backup_scheduler_deletion,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#notification-types
+backup_schedulers_notifications,notification-requirements,2,Notification Type,backup_scheduler_creation,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#notification-requirements
+backup_schedulers_notifications,notification-requirements,2,Notification Type,backup_scheduler_deletion,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#notification-requirements
+backup_schedulers_notifications,example-behavior,3,API Field Values,Both flags set to false,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#example-behavior
+backup_schedulers_notifications,example-behavior,3,API Field Values,Only enable_backup_policy_notifications = true,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#example-behavior
+backup_schedulers_notifications,example-behavior,3,API Field Values,Only enable_retention_policy_notifications = true,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#example-behavior
+backup_schedulers_notifications,example-behavior,3,API Field Values,Both flags set to true,,https://docs.cloudsigma.com/en/latest/backup_schedulers_notifications.html#example-behavior
+virtualrouters,configuration-status,2,Field,state and status,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,registration_status,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,desired_configuration_version,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,applied_configuration_version,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,config_status,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,config_error_code and config_error,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,configuration-status,2,Field,jobs,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#configuration-status
+virtualrouters,schema,3,Configuration field,name,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,lan_interface,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,upstream,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,firewall,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,nat,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,openvpn_users,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,vpn,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters,schema,3,Configuration field,routes,,https://docs.cloudsigma.com/en/latest/virtualrouters.html#schema
+virtualrouters_address_forwarding,aggregate-schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html#aggregate-schema
+virtualrouters_address_forwarding,aggregate-schema,1,Field,name,,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html#aggregate-schema
+virtualrouters_address_forwarding,aggregate-schema,1,Field,upstream_ipv4,,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html#aggregate-schema
+virtualrouters_address_forwarding,aggregate-schema,1,Field,local_ipv4,,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html#aggregate-schema
+virtualrouters_address_forwarding,aggregate-schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_address_forwarding.html#aggregate-schema
+virtualrouters_application_control,fields,1,Field,enabled / log_flows,,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html#fields
+virtualrouters_application_control,fields,1,Field,rules[].action,,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html#fields
+virtualrouters_application_control,fields,1,Field,rules[].applications,,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html#fields
+virtualrouters_application_control,fields,1,Field,rules[].protocol / domains / domain_exceptions,,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html#fields
+virtualrouters_application_control,fields,1,Field,rules[].sources / destinations,,https://docs.cloudsigma.com/en/latest/virtualrouters_application_control.html#fields
+virtualrouters_bgp,fields,1,Field,local_as / neighbors[].remote_as,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_bgp,fields,1,Field,router_id / neighbors[].address,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_bgp,fields,1,Field,neighbors[].password,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_bgp,fields,1,Field,networks / export_prefixes,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_bgp,fields,1,Field,import_prefixes,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_bgp,fields,1,Field,prefix_lists,,https://docs.cloudsigma.com/en/latest/virtualrouters_bgp.html#fields
+virtualrouters_dns_forwarding,fields,1,Field,enabled,,https://docs.cloudsigma.com/en/latest/virtualrouters_dns_forwarding.html#fields
+virtualrouters_dns_forwarding,fields,1,Field,zones,,https://docs.cloudsigma.com/en/latest/virtualrouters_dns_forwarding.html#fields
+virtualrouters_dns_forwarding,fields,1,Field,zones[].upstreams,,https://docs.cloudsigma.com/en/latest/virtualrouters_dns_forwarding.html#fields
+virtualrouters_dns_forwarding,fields,1,Field,default_upstreams,,https://docs.cloudsigma.com/en/latest/virtualrouters_dns_forwarding.html#fields
+virtualrouters_domain_filtering,fields,1,Field,rules[].action,,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html#fields
+virtualrouters_domain_filtering,fields,1,Field,rules[].inspectors,,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html#fields
+virtualrouters_domain_filtering,fields,1,Field,rules[].domains / exceptions,,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html#fields
+virtualrouters_domain_filtering,fields,1,Field,rules[].sources / destinations,,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html#fields
+virtualrouters_domain_filtering,fields,1,Field,rules[].source_ports / destination_ports,,https://docs.cloudsigma.com/en/latest/virtualrouters_domain_filtering.html#fields
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,active,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,action,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,direction,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,interface,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,interface_uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,protocol,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,"src, dst",,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,"src_port, dst_port",,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,"src_addr_op, dst_addr_op",,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,"src_port_op, dst_port_op",,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,nexthop,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,log,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_filters,ip-and-transport-layer-schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_filters.html#ip-and-transport-layer-schema
+virtualrouters_firewall_policies,schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_firewall_policies,schema,1,Field,active,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_firewall_policies,schema,1,Field,name,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_firewall_policies,schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_firewall_policies,schema,1,Field,direction,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_firewall_policies,schema,1,Field,filters,,https://docs.cloudsigma.com/en/latest/virtualrouters_firewall_policies.html#schema
+virtualrouters_gre,fields,1,Field,tunnels[].name,,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html#fields
+virtualrouters_gre,fields,1,Field,tunnels[].local / remote,,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html#fields
+virtualrouters_gre,fields,1,Field,tunnels[].address / peer_address,,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html#fields
+virtualrouters_gre,fields,1,Field,tunnels[].remote_networks,,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html#fields
+virtualrouters_gre,fields,1,Field,tunnels[].mtu,,https://docs.cloudsigma.com/en/latest/virtualrouters_gre.html#fields
+virtualrouters_ha,read-ha-status,1,Response field,"state, operation, operation_history",,https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html#read-ha-status
+virtualrouters_ha,read-ha-status,1,Response field,"desired_version, configuration_converged",,https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html#read-ha-status
+virtualrouters_ha,read-ha-status,1,Response field,native_health_fresh,,https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html#read-ha-status
+virtualrouters_ha,read-ha-status,1,Response field,"private_service_ready, public_service_ready",,https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html#read-ha-status
+virtualrouters_ha,read-ha-status,1,Response field,compute_hosts_separate,,https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html#read-ha-status
+virtualrouters_ipaliases,schema,1,LAN alias field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html#schema
+virtualrouters_ipaliases,schema,1,LAN alias field,ip_address,,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html#schema
+virtualrouters_ipaliases,schema,1,LAN alias field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html#schema
+virtualrouters_ipaliases,schema,2,WAN address field,ip,,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html#schema
+virtualrouters_ipaliases,schema,2,WAN address field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_ipaliases.html#schema
+virtualrouters_lans,schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,name,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,vlan,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,ip_address,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,default_gateway,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,dhcp,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,dhcp_ip_range,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_lans,schema,1,Field,ip_aliases,,https://docs.cloudsigma.com/en/latest/virtualrouters_lans.html#schema
+virtualrouters_load_balancing,fields,1,Field,listeners[].address / port,,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html#fields
+virtualrouters_load_balancing,fields,1,Field,listeners[].protocol / backend,,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html#fields
+virtualrouters_load_balancing,fields,1,Field,backends[].algorithm,,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html#fields
+virtualrouters_load_balancing,fields,1,Field,backends[].health_check / health_path,,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html#fields
+virtualrouters_load_balancing,fields,1,Field,backends[].servers,,https://docs.cloudsigma.com/en/latest/virtualrouters_load_balancing.html#fields
+virtualrouters_openvpn,schema,2,Field,upstream.vpn.active,,https://docs.cloudsigma.com/en/latest/virtualrouters_openvpn.html#schema
+virtualrouters_openvpn,schema,2,Field,upstream.vpn.vpn_type,,https://docs.cloudsigma.com/en/latest/virtualrouters_openvpn.html#schema
+virtualrouters_openvpn,schema,2,Field,upstream.vpn.vpn_network,,https://docs.cloudsigma.com/en/latest/virtualrouters_openvpn.html#schema
+virtualrouters_openvpn,schema,2,Field,openvpn_users[],,https://docs.cloudsigma.com/en/latest/virtualrouters_openvpn.html#schema
+virtualrouters_ospf,fields,1,Field,router_id,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,interfaces[].interface,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,interfaces[].area / cost,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,interfaces[].passive,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,interfaces[].neighbor_address,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,interfaces[].authentication_mode,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_ospf,fields,1,Field,networks,,https://docs.cloudsigma.com/en/latest/virtualrouters_ospf.html#fields
+virtualrouters_port_forwarding,schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,forwarding_host,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,forwarding_port,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,mapped_host,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,mapped_port,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,protocol,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_port_forwarding,schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_port_forwarding.html#schema
+virtualrouters_qos,fields,1,Field,queues[].direction,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_qos,fields,1,Field,queues[].bandwidth_kbit_s,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_qos,fields,1,Field,queues[].weight / pipe,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_qos,fields,1,Field,rules[].queue,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_qos,fields,1,Field,rules[].protocol / source / destination,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_qos,fields,1,Field,rules[].source_port / destination_port,,https://docs.cloudsigma.com/en/latest/virtualrouters_qos.html#fields
+virtualrouters_routes,schema,1,Field,uuid,,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html#schema
+virtualrouters_routes,schema,1,Field,network,,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html#schema
+virtualrouters_routes,schema,1,Field,gateway,,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html#schema
+virtualrouters_routes,schema,1,Field,inet,,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html#schema
+virtualrouters_routes,schema,1,Field,order,,https://docs.cloudsigma.com/en/latest/virtualrouters_routes.html#schema
+virtualrouters_upstream,schema,1,Field,wan_type,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_upstream,schema,1,Field,internet_protocol,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_upstream,schema,1,Field,ipv4_address,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_upstream,schema,1,Field,wan_ip_aliases,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_upstream,schema,1,Field,ip_config,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_upstream,schema,1,Field,vpn,,https://docs.cloudsigma.com/en/latest/virtualrouters_upstream.html#schema
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,configuration_in_sync,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,ike_connected / ike_state,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,esp_installed / child_sa_state,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,counters,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,"available, stale, observed_at",,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,runtime-status,1,Signal,Tunnel state,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#runtime-status
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,name,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,peer,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,local_identity,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,remote_identity,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,local_networks,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,remote_networks,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,pre_shared_key,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,active,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,start_action,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_vpn_tunnels,schema,2,Scoped add field,security,,https://docs.cloudsigma.com/en/latest/virtualrouters_vpn_tunnels.html#schema
+virtualrouters_waf,fields,1,Field,enabled,,https://docs.cloudsigma.com/en/latest/virtualrouters_waf.html#fields
+virtualrouters_waf,fields,1,Field,policies[].name / enabled,,https://docs.cloudsigma.com/en/latest/virtualrouters_waf.html#fields
+virtualrouters_waf,fields,1,Field,policies[].listener,,https://docs.cloudsigma.com/en/latest/virtualrouters_waf.html#fields
+virtualrouters_waf,fields,1,Field,policies[].mode,,https://docs.cloudsigma.com/en/latest/virtualrouters_waf.html#fields
+virtualrouters_wireguard,fields,1,Field,servers[].name / address,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,servers[].listen_port / mtu,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,servers[].private_key / public_key,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,servers[].firewall_mode,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,peers[].server / public_key,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,peers[].allowed_ips,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,peers[].endpoint / endpoint_port,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
+virtualrouters_wireguard,fields,1,Field,peers[].preshared_key / persistent_keepalive,,https://docs.cloudsigma.com/en/latest/virtualrouters_wireguard.html#fields
