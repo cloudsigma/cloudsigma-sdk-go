@@ -1,8 +1,10 @@
 package cloudsigma
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,15 +18,12 @@ type SnapshotCollectionRaw map[string]json.RawMessage
 
 const snapshotReadResponseLimit = 64 << 20
 
-type snapshotReadBuffer struct{ data []byte }
+// ErrSnapshotPageRedirect means a page tried to leave its requested route.
+// No Location is followed, including redirects between snapshot namespaces.
+var ErrSnapshotPageRedirect = errors.New("snapshot page redirect refused")
 
-func (b *snapshotReadBuffer) Write(p []byte) (int, error) {
-	if len(p) > snapshotReadResponseLimit-len(b.data) {
-		return 0, fmt.Errorf("snapshot response exceeds SDK size limit")
-	}
-	b.data = append(b.data, p...)
-	return len(p), nil
-}
+// ErrSnapshotPageTooLarge means a page exceeded the per-response byte cap.
+var ErrSnapshotPageTooLarge = errors.New("snapshot page exceeds SDK size limit")
 
 // UnmarshalJSON requires a JSON object and replaces the receiver only on success.
 func (c *SnapshotCollectionRaw) UnmarshalJSON(data []byte) error {
@@ -37,15 +36,15 @@ func (c *SnapshotCollectionRaw) UnmarshalJSON(data []byte) error {
 }
 
 func parseSnapshotCollection(data []byte) (map[string]json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	if len(strings.TrimSpace(string(data))) == 0 || strings.TrimSpace(string(data))[0] != '{' {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || data[0] != '{' {
 		return nil, fmt.Errorf("snapshot collection response must be an object")
 	}
-	d := json.NewDecoder(strings.NewReader(string(data)))
+	d := json.NewDecoder(bytes.NewReader(data))
 	if _, err := d.Token(); err != nil {
 		return nil, fmt.Errorf("invalid snapshot collection envelope")
 	}
-	fields = make(map[string]json.RawMessage)
+	fields := make(map[string]json.RawMessage)
 	for d.More() {
 		t, err := d.Token()
 		if err != nil {
@@ -71,26 +70,23 @@ func parseSnapshotCollection(data []byte) (map[string]json.RawMessage, error) {
 	if err := d.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("trailing snapshot collection document")
 	}
-	objects, ok := fields["objects"]
-	if !ok || string(objects) == "null" {
+	// RawMessage tokens were validated by the outer decoder. Inspect each
+	// row separately so this step does not allocate a second full page of rows.
+	rows := json.NewDecoder(bytes.NewReader(fields["objects"]))
+	if token, err := rows.Token(); err != nil || token != json.Delim('[') {
 		return nil, fmt.Errorf("snapshot collection response must contain objects array")
 	}
-	var rows []json.RawMessage
-	if err := json.Unmarshal(objects, &rows); err != nil || rows == nil {
-		return nil, fmt.Errorf("snapshot collection objects must be an array")
-	}
-	for _, row := range rows {
-		trimmed := strings.TrimSpace(string(row))
-		var object map[string]json.RawMessage
-		if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(row, &object) != nil || object == nil {
+	var row json.RawMessage
+	for rows.More() {
+		if err := rows.Decode(&row); err != nil || len(row) == 0 || row[0] != '{' {
 			return nil, fmt.Errorf("snapshot collection rows must be objects")
 		}
 	}
-	if meta, ok := fields["meta"]; ok && string(meta) != "null" {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(meta, &m); err != nil || m == nil {
-			return nil, fmt.Errorf("snapshot collection meta must be an object or null")
-		}
+	if token, err := rows.Token(); err != nil || token != json.Delim(']') {
+		return nil, fmt.Errorf("invalid snapshot collection array")
+	}
+	if meta, ok := fields["meta"]; ok && !bytes.Equal(meta, []byte("null")) && (len(meta) == 0 || meta[0] != '{') {
+		return nil, fmt.Errorf("snapshot collection meta must be an object or null")
 	}
 	return fields, nil
 }
@@ -170,22 +166,21 @@ func snapshotSegment(s string) bool {
 	return true
 }
 
-func (s *SnapshotsService) listSnapshotReadRaw(ctx context.Context, path string, query string) (*SnapshotCollectionRaw, *Response, error) {
+func snapshotPage(ctx context.Context, c *Client, path, query string) (*SnapshotCollectionRaw, *Response, error) {
+	if ctx == nil {
+		return nil, nil, fmt.Errorf("snapshot page context is required")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	if query != "" {
 		path += "?" + query
 	}
-	req, err := s.client.NewRequest(http.MethodGet, path, nil)
+	req, err := c.NewRequest(http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	value, resp, err := snapshotReadDo(s.client, ctx, req)
-	if err != nil {
-		return nil, resp, err
-	}
-	return value, resp, nil
+	return snapshotReadDo(c, ctx, req)
 }
 
 // ListSummaryPage reads exactly one GET /snapshots/ page, optionally projecting
@@ -199,7 +194,7 @@ func (s *SnapshotsService) ListSummaryPage(ctx context.Context, opts *SnapshotSu
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.listSnapshotReadRaw(ctx, "snapshots/", q)
+	return snapshotPage(ctx, s.client, "snapshots/", q)
 }
 
 // ListDetailPage reads exactly one GET /snapshots/detail/ page with optional
@@ -213,7 +208,7 @@ func (s *SnapshotsService) ListDetailPage(ctx context.Context, opts *SnapshotDet
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.listSnapshotReadRaw(ctx, "snapshots/detail/", q)
+	return snapshotPage(ctx, s.client, "snapshots/detail/", q)
 }
 
 // ListSummaryPage reads exactly one GET /remotesnapshots/ summary page. Remote
@@ -227,10 +222,7 @@ func (s *RemoteSnapshotsService) ListSummaryPage(ctx context.Context, opts *Snap
 	if err != nil {
 		return nil, nil, err
 	}
-	if q != "" {
-		return s.listRemoteSnapshotRaw(ctx, "remotesnapshots/?"+q)
-	}
-	return s.listRemoteSnapshotRaw(ctx, "remotesnapshots/")
+	return snapshotPage(ctx, s.client, "remotesnapshots/", q)
 }
 
 // ListDetailPage reads exactly one GET /remotesnapshots/detail/ page with
@@ -244,40 +236,108 @@ func (s *RemoteSnapshotsService) ListDetailPage(ctx context.Context, opts *Snaps
 	if err != nil {
 		return nil, nil, err
 	}
-	if q != "" {
-		return s.listRemoteSnapshotRaw(ctx, "remotesnapshots/detail/?"+q)
-	}
-	return s.listRemoteSnapshotRaw(ctx, "remotesnapshots/detail/")
+	return snapshotPage(ctx, s.client, "remotesnapshots/detail/", q)
 }
 
-func (s *RemoteSnapshotsService) listRemoteSnapshotRaw(ctx context.Context, path string) (*SnapshotCollectionRaw, *Response, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	req, err := s.client.NewRequest(http.MethodGet, path, nil)
+// snapshotPageTransport belongs to a single page request. It sits outside the
+// existing origin guard but inside net/http's redirect and cookie processing.
+type snapshotPageTransport struct {
+	next     http.RoundTripper
+	redirect *Response
+	readErr  error
+}
+
+func (t *snapshotPageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
 	if err != nil {
-		return nil, nil, err
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, err
 	}
-	value, resp, err := snapshotReadDo(s.client, ctx, req)
-	if err != nil {
-		return nil, resp, err
+	if resp == nil {
+		return nil, errors.New("missing snapshot page HTTP response")
 	}
-	return value, resp, nil
+	switch resp.StatusCode {
+	case 301, 302, 303, 307, 308:
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		t.redirect = newResponse(resp)
+		return nil, ErrSnapshotPageRedirect
+	}
+	if resp.Body != nil {
+		resp.Body = &snapshotPageReader{body: resp.Body, ctx: req.Context(), remaining: snapshotReadResponseLimit, owner: t}
+	}
+	return resp, nil
+}
+
+type snapshotPageReader struct {
+	body      io.ReadCloser
+	ctx       context.Context
+	remaining int
+	empty     int
+	owner     *snapshotPageTransport
+}
+
+func (r *snapshotPageReader) Close() error { return r.body.Close() }
+
+func (r *snapshotPageReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if r.owner.readErr != nil {
+		return 0, r.owner.readErr
+	}
+	n, err := r.body.Read(p[:min(len(p), r.remaining+1)])
+	if n > r.remaining {
+		r.owner.readErr = ErrSnapshotPageTooLarge
+		return 0, r.owner.readErr
+	}
+	if n > 0 {
+		r.remaining -= n
+		r.empty = 0
+	} else if err == nil {
+		r.empty++
+		if r.empty >= 100 {
+			r.owner.readErr = io.ErrNoProgress
+			return 0, r.owner.readErr
+		}
+	}
+	return n, err
 }
 
 func snapshotReadDo(c *Client, ctx context.Context, req *http.Request) (*SnapshotCollectionRaw, *Response, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	hc := *c.httpClient
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	buf := new(snapshotReadBuffer)
-	resp, err := c.do(ctx, req, buf, &hc)
+	hc := c.guardedHTTPClient()
+	tr := &snapshotPageTransport{next: hc.Transport}
+	hc.Transport = tr
+	var body bytes.Buffer
+	resp, err := c.do(ctx, req, &body, hc)
+	if tr.redirect != nil {
+		return nil, tr.redirect, ErrSnapshotPageRedirect
+	}
+	if ctx.Err() != nil {
+		return nil, resp, ctx.Err()
+	}
+	if tr.readErr != nil {
+		// Preserve a real provider status error (including the typed error
+		// mode) even when its body could not be read in full.
+		if resp != nil && err != nil {
+			return nil, resp, err
+		}
+		return nil, resp, tr.readErr
+	}
 	if err != nil {
 		return nil, resp, err
 	}
 	value := new(SnapshotCollectionRaw)
-	if err := value.UnmarshalJSON(buf.data); err != nil {
+	if err := value.UnmarshalJSON(body.Bytes()); err != nil {
 		return nil, resp, err
 	}
 	return value, resp, nil
