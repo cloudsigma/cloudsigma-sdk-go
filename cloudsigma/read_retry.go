@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,171 +28,199 @@ type ReadRetryPolicy struct {
 
 type readRetryContextKey struct{}
 
-// WithReadRetry returns a context enabling retries for bodyless GET/HEAD only.
-// Invalid policies are ignored (the request remains a normal one-shot request).
+// ErrInvalidReadRetryPolicy is returned by Client.Do before sending an
+// operation when an explicitly supplied policy is out of bounds.
+var ErrInvalidReadRetryPolicy = errors.New("cloudsigma-sdk-go: invalid read retry policy")
+
+// WithReadRetry associates a read policy with ctx. An invalid policy masks any
+// previous policy and makes Client.Do fail before dispatch. Use a context with a
+// shorter deadline if the whole operation has less time remaining.
 func WithReadRetry(ctx context.Context, policy ReadRetryPolicy) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !validReadRetryPolicy(policy) {
-		return ctx
-	}
 	return context.WithValue(ctx, readRetryContextKey{}, policy)
 }
 
 func validReadRetryPolicy(p ReadRetryPolicy) bool {
-	return p.Attempts >= 2 && p.Attempts <= 5 && p.MaxElapsed > 0 && p.MaxElapsed <= 2*time.Minute && p.BaseDelay > 0 && p.MaxDelay >= p.BaseDelay && p.MaxDelay <= 30*time.Second
+	return p.Attempts >= 2 && p.Attempts <= 5 && p.MaxElapsed > 0 && p.MaxElapsed <= 2*time.Minute &&
+		p.BaseDelay > 0 && p.MaxDelay >= p.BaseDelay && p.MaxDelay <= 30*time.Second
 }
 
-func readRetryEligible(req *http.Request) bool {
-	if req == nil || req.Response != nil || req.URL == nil || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
+func retryPolicy(ctx context.Context) (ReadRetryPolicy, bool) {
+	p, present := ctx.Value(readRetryContextKey{}).(ReadRetryPolicy)
+	return p, present && validReadRetryPolicy(p)
+}
+
+// Limit retry admission to known read paths, not arbitrary incoming URLs.
+// New endpoints remain single-shot until their read semantics are reviewed.
+func (c *Client) readRetryEligible(req *http.Request) bool {
+	if req == nil || req.Response != nil || req.URL == nil || c.baseURL == nil ||
+		(req.Method != http.MethodGet && req.Method != http.MethodHead) ||
+		(req.Body != nil && req.Body != http.NoBody) || req.ContentLength != 0 ||
+		len(req.TransferEncoding) != 0 || len(req.Trailer) != 0 {
 		return false
 	}
-	if req.Body != nil && req.Body != http.NoBody {
+	for key := range req.Header {
+		switch strings.ToLower(key) {
+		case "x-http-method-override", "x-http-method", "x-method-override", "range", "upgrade", "if-range":
+			return false
+		}
+	}
+	if req.URL.RawPath != "" || req.URL.EscapedPath() != req.URL.Path ||
+		!strings.HasPrefix(req.URL.Path, c.baseURL.Path) || !strings.HasSuffix(req.URL.Path, "/") {
 		return false
 	}
-	if req.ContentLength > 0 {
+	path := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, c.baseURL.Path), "/")
+	resource, id, _ := strings.Cut(path, "/")
+	switch resource {
+	case "acls", "backupschedulers", "bservers", "drives", "driveusers", "ips", "jobs", "keypairs", "libdrives", "pubkeys", "remotesnapshots", "servers", "snapshots", "tags", "vlans":
+		if strings.Contains(path, "/") && !retryReadSegment(id) {
+			return false
+		}
+	case "balance", "burstusage", "capabilities", "currentusage", "dailyburstusage", "discount", "global_context", "groupedsubscriptions", "ledger", "licenses", "locations", "logs", "notification_contacts", "notification_preferences", "pricing", "profile", "subscriptions", "usage", "vmware_servers":
+		if resource != path {
+			return false
+		}
+	default:
 		return false
 	}
-	p := strings.ToLower(req.URL.EscapedPath())
-	decodedPath, err := url.PathUnescape(p)
-	if err != nil || strings.Contains(p, "%2f") || strings.Contains(p, "%5c") || strings.Contains(decodedPath, "..") {
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
 		return false
 	}
-	if strings.Contains(p, "/auth/") || strings.Contains(p, "/login/") || strings.Contains(p, "/logout/") || strings.Contains(p, "/actions/") || strings.Contains(p, "/power/") || strings.Contains(p, "/clone/") || strings.Contains(p, "/start/") || strings.Contains(p, "/stop/") || strings.Contains(p, "/resize/") || strings.Contains(p, "/create/") || strings.Contains(p, "/open/") || strings.Contains(p, "/close/") || strings.Contains(p, "/download/") || strings.Contains(p, "/export/") || strings.Contains(p, "/content/") {
-		return false
-	}
-	if req.Header.Get("X-HTTP-Method-Override") != "" {
-		return false
-	}
-	query := req.URL.Query()
 	for key := range query {
-		key = strings.ToLower(key)
-		if key == "action" || key == "action_type" || key == "method" || key == "_method" {
+		switch strings.ToLower(key) {
+		case "do", "action", "action_type", "method", "_method", "operation", "upload", "download", "export":
 			return false
 		}
 	}
 	return true
 }
 
-type readRetryTransport struct {
-	next   http.RoundTripper
-	policy ReadRetryPolicy
+func retryReadSegment(id string) bool {
+	switch strings.ToLower(id) {
+	case "", "action", "actions", "auth", "login", "logout", "download", "upload", "export", "content", "power", "clone", "resize", "start", "stop", "create", "close", "open":
+		return false
+	}
+	for _, ch := range id {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_') {
+			return false
+		}
+	}
+	return true
 }
 
-func (t readRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !readRetryEligible(req) {
+// The wrapper belongs to one Client.Do. Only the first dispatch is eligible;
+// later redirect hops must not re-arm it, even if a callback edits req.Response.
+type readRetryTransport struct {
+	next    http.RoundTripper
+	policy  ReadRetryPolicy
+	started atomic.Bool
+}
+
+func (t *readRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.started.Swap(true) || req.Response != nil {
+		return t.next.RoundTrip(req)
+	}
+	ctx := req.Context()
+	deadline, bounded := ctx.Deadline()
+	if !bounded {
 		return t.next.RoundTrip(req)
 	}
 	for attempt := 1; ; attempt++ {
-		resp, err := t.next.RoundTrip(req)
-		if attempt >= t.policy.Attempts || req.Context().Err() != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			return nil, context.DeadlineExceeded
+		}
+		// Clone before handing the request to a transport that may still read
+		// its headers asynchronously. Every dispatch passes the origin guard.
+		resp, err := t.next.RoundTrip(req.Clone(ctx))
+		if err != nil && resp != nil {
+			// A non-conforming transport delivered an ambiguous response.
+			if resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			return nil, err
+		}
+		if attempt >= t.policy.Attempts || ctx.Err() != nil {
 			return resp, err
 		}
+		var headers http.Header
 		if err != nil {
 			if !transientReadError(err) {
-				return resp, err
+				return nil, err
 			}
-		} else if resp == nil || !retryableStatus(resp.StatusCode) {
+		} else {
+			if resp == nil || !retryableStatus(resp.StatusCode) {
+				return resp, nil
+			}
+			headers = resp.Header
+		}
+		delay := retryDelay(t.policy, attempt, headers)
+		if delay < 0 || delay >= time.Until(deadline) {
 			return resp, err
 		}
-		delay := retryDelay(t.policy, attempt, nil)
-		if err == nil && resp.Header != nil {
-			delay = retryDelay(t.policy, attempt, resp.Header)
-		}
-		remaining := time.Until(readRetryDeadline(req.Context()))
-		if delay < 0 || delay >= remaining {
-			return resp, err
-		}
-		if err == nil && resp.Body != nil {
+		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-req.Context().Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return nil, req.Context().Err()
-		case <-timer.C:
+		if err := waitReadRetry(ctx, delay); err != nil {
+			return nil, err
 		}
+	}
+}
+
+func waitReadRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return ctx.Err()
 	}
 }
 
 func retryableStatus(code int) bool { return code == 429 || code == 502 || code == 503 || code == 504 }
+
 func transientReadError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	var u *url.Error
-	if errors.As(err, &u) && (errors.Is(u.Err, context.Canceled) || errors.Is(u.Err, context.DeadlineExceeded)) {
 		return false
 	}
 	var n net.Error
 	if errors.As(err, &n) {
 		return n.Timeout()
 	}
-	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrUnexpectedEOF)
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// retry deadline is installed in the context by Client.Do.
-type readRetryDeadlineKey struct{}
-
-func readRetryDeadline(ctx context.Context) time.Time {
-	d, _ := ctx.Value(readRetryDeadlineKey{}).(time.Time)
-	return d
-}
 func retryDelay(p ReadRetryPolicy, attempt int, h http.Header) time.Duration {
 	capDelay := p.BaseDelay
 	for i := 1; i < attempt && capDelay < p.MaxDelay; i++ {
-		if capDelay > p.MaxDelay/2 {
-			capDelay = p.MaxDelay
-		} else {
-			capDelay *= 2
-		}
+		capDelay = min(capDelay*2, p.MaxDelay)
 	}
-	if capDelay > p.MaxDelay {
-		capDelay = p.MaxDelay
+	// Equal jitter, with a positive minimum even for a one-nanosecond base.
+	delay := capDelay - time.Duration(rand.Int63n(int64(capDelay/2)+1))
+	hints := h.Values("Retry-After")
+	if len(hints) == 0 {
+		return delay
 	}
-	// Full jitter in [cap/2, cap], keeping every retry bounded and non-zero.
-	d := capDelay/2 + time.Duration(rand.Int63n(int64(capDelay-capDelay/2)+1))
-	if h == nil {
-		return d
+	if len(hints) != 1 {
+		return -1
 	}
-	raw := strings.TrimSpace(h.Get("Retry-After"))
-	if raw == "" {
-		return d
-	}
+	raw := strings.TrimSpace(hints[0])
 	var floor time.Duration
 	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil {
-		if seconds > uint64((2*time.Minute)/time.Second) {
+		if seconds > uint64(p.MaxDelay/time.Second) {
 			return -1
 		}
 		floor = time.Duration(seconds) * time.Second
 	} else if when, err := http.ParseTime(raw); err == nil {
 		floor = time.Until(when)
-		if floor < 0 {
-			floor = 0
-		}
-		if floor > 2*time.Minute {
-			return -1
-		}
 	} else {
 		return -1
 	}
-	if floor > d {
-		return floor
+	if floor > p.MaxDelay {
+		return -1
 	}
-	return d
-}
-
-func retryContext(ctx context.Context, p ReadRetryPolicy) (context.Context, context.CancelFunc) {
-	deadline := time.Now().Add(p.MaxElapsed)
-	child, cancel := context.WithDeadline(ctx, deadline)
-	return context.WithValue(child, readRetryDeadlineKey{}, deadline), cancel
-}
-
-func retryPolicy(ctx context.Context) (ReadRetryPolicy, bool) {
-	p, ok := ctx.Value(readRetryContextKey{}).(ReadRetryPolicy)
-	return p, ok && validReadRetryPolicy(p)
+	return max(delay, floor)
 }
