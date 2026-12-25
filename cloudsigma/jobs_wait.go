@@ -163,7 +163,7 @@ func (t jobsWaitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		r.Body = io.NopCloser(bytes.NewReader(nil))
 		return r, nil
 	}
-	r.Body = &jobsWaitReadCloser{body: r.Body, dst: t.dst, remaining: jobsWaitMaxResponseBytes}
+	r.Body = &jobsWaitReadCloser{body: r.Body, dst: t.dst, remaining: jobsWaitMaxResponseBytes, ctx: req.Context()}
 	return r, nil
 }
 
@@ -171,30 +171,50 @@ type jobsWaitReadCloser struct {
 	body      io.ReadCloser
 	dst       *jobsWaitBodyLimit
 	remaining int64
+	ctx       context.Context
+	zeroReads int
 }
 
 func (r *jobsWaitReadCloser) Close() error { return r.body.Close() }
 
 func (r *jobsWaitReadCloser) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	if r.dst.oversized {
 		return 0, ErrJobsWaitInvalid
 	}
+	var n int
+	var err error
 	if r.remaining > 0 {
 		if int64(len(p)) > r.remaining {
 			p = p[:r.remaining]
 		}
-		n, err := r.body.Read(p)
+		n, err = r.body.Read(p)
 		r.remaining -= int64(n)
+	} else {
+		// Exactly max bytes were consumed. Probe one byte, never retain it.
+		var probe [1]byte
+		n, err = r.body.Read(probe[:])
+		if n > 0 {
+			r.dst.oversized = true
+			return 0, ErrJobsWaitInvalid
+		}
+	}
+	if n > 0 {
+		r.zeroReads = 0
 		return n, err
 	}
-	// Exactly max bytes were consumed. Probe one byte, never retain it.
-	var probe [1]byte
-	n, err := r.body.Read(probe[:])
-	if n > 0 {
-		r.dst.oversized = true
-		return 0, ErrJobsWaitInvalid
+	if err == nil {
+		if ctxErr := r.ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
+		r.zeroReads++
+		if r.zeroReads >= 100 {
+			return 0, io.ErrNoProgress
+		}
 	}
-	return 0, err
+	return n, err
 }
 
 type jobWaitStatus uint8
