@@ -50,23 +50,67 @@ var ErrBackupSchedulerCreateRedirect = errors.New("backup scheduler create redir
 // have been accepted, so callers should reconcile with a read before retrying.
 type BackupSchedulerCreateError struct{ Reason string }
 
+const maxBackupSchedulerCreateAckBytes = 1 << 20
+
+// Use a private writer instead of embedding bytes.Buffer: io.Copy may choose
+// either the source's WriteTo or the destination's ReadFrom implementation.
+// Neither path may store more than the configured acknowledgement budget.
 type schedulerAckWriter struct {
-	data     []byte
-	overflow bool
+	ctx     context.Context
+	data    []byte
+	invalid bool
 }
 
 func (w *schedulerAckWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if len(p) > maxBackupSchedulerCreateAckBytes-len(w.data) {
-		w.overflow = true
-		return 0, fmt.Errorf("acknowledgement exceeds size limit")
+		w.invalid = true
+		return 0, &BackupSchedulerCreateError{Reason: "oversized acknowledgement; outcome unknown"}
 	}
 	w.data = append(w.data, p...)
 	return len(p), nil
 }
 
-func (w *schedulerAckWriter) Bytes() []byte { return w.data }
-
-const maxBackupSchedulerCreateAckBytes = 1 << 20
+func (w *schedulerAckWriter) ReadFrom(r io.Reader) (int64, error) {
+	var buf [32 * 1024]byte
+	var total int64
+	empty := 0
+	for {
+		if err := w.ctx.Err(); err != nil {
+			return total, err
+		}
+		// At the exact byte ceiling one more byte distinguishes EOF from
+		// truncation. Do not drain an unlimited response after overflow.
+		want := min(len(buf), maxBackupSchedulerCreateAckBytes+1-len(w.data))
+		n, err := r.Read(buf[:want])
+		if ctxErr := w.ctx.Err(); ctxErr != nil {
+			return total, ctxErr
+		}
+		if n < 0 || n > want {
+			w.invalid = true
+			return total, &BackupSchedulerCreateError{Reason: "invalid reader result; outcome unknown"}
+		}
+		if n > 0 {
+			empty = 0
+			written, writeErr := w.Write(buf[:n])
+			total += int64(written)
+			if writeErr != nil {
+				return total, writeErr
+			}
+		} else {
+			empty++
+		}
+		if err == io.EOF {
+			return total, nil
+		}
+		if err != nil || empty >= 100 {
+			w.invalid = true
+			return total, &BackupSchedulerCreateError{Reason: "incomplete acknowledgement; outcome unknown"}
+		}
+	}
+}
 
 func (e *BackupSchedulerCreateError) Error() string {
 	return "backup scheduler create acknowledgement: " + e.Reason
@@ -92,21 +136,24 @@ func (s *BackupSchedulersService) Create(ctx context.Context, input *BackupSched
 	if err != nil {
 		return nil, nil, err
 	}
-	var capture schedulerAckWriter
+	capture := schedulerAckWriter{ctx: ctx}
 	resp, err := s.client.doResourceAction(ctx, req, &capture, ErrBackupSchedulerCreateRedirect)
 	if err != nil {
-		if capture.overflow {
-			return nil, resp, &BackupSchedulerCreateError{Reason: "unreadable or oversized acknowledgement"}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, resp, ctxErr
+		}
+		if capture.invalid || len(capture.data) > 0 {
+			return nil, resp, &BackupSchedulerCreateError{Reason: "unreadable or oversized acknowledgement; outcome unknown"}
 		}
 		return nil, resp, err
 	}
 	if resp == nil || resp.StatusCode != http.StatusCreated {
 		return nil, resp, &BackupSchedulerCreateError{Reason: "expected HTTP 201 Created"}
 	}
-	if capture.overflow {
-		return nil, resp, &BackupSchedulerCreateError{Reason: "unreadable or oversized acknowledgement"}
+	if capture.invalid {
+		return nil, resp, &BackupSchedulerCreateError{Reason: "invalid acknowledgement; outcome unknown"}
 	}
-	raw := capture.Bytes()
+	raw := capture.data
 	if err := strictSchedulerJSON(raw); err != nil {
 		return nil, resp, &BackupSchedulerCreateError{Reason: "invalid JSON response"}
 	}
