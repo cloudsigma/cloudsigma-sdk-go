@@ -86,6 +86,16 @@ func (s *ModernVirtualRouterService) page(ctx context.Context, path string, opts
 		if err := requireJSONField(obj, "meta", '{'); err != nil {
 			return err
 		}
+		var rows []json.RawMessage
+		if err := json.Unmarshal(obj["objects"], &rows); err != nil {
+			return fmt.Errorf("malformed modern virtual-router page")
+		}
+		for _, row := range rows {
+			var item map[string]json.RawMessage
+			if len(row) == 0 || row[0] != '{' || json.Unmarshal(row, &item) != nil || item == nil {
+				return fmt.Errorf("malformed modern virtual-router page")
+			}
+		}
 		return nil
 	})
 }
@@ -98,7 +108,7 @@ func (s *ModernVirtualRouterService) GetRaw(ctx context.Context, id string) (map
 	if !validModernRouterID(id) {
 		return nil, nil, fmt.Errorf("invalid modern virtual-router ID")
 	}
-	return s.fetch(ctx, "virtual_routers/"+id+"/", func(raw []byte) error {
+	return s.fetch(ctx, "virtual_routers/"+url.PathEscape(id)+"/", func(raw []byte) error {
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 			return fmt.Errorf("expected modern virtual-router object")
@@ -145,7 +155,7 @@ func (s *ModernVirtualRouterService) itemObject(ctx context.Context, id, suffix 
 	if !validModernRouterID(id) {
 		return nil, nil, fmt.Errorf("invalid modern virtual-router ID")
 	}
-	return s.object(ctx, "virtual_routers/"+id+"/"+suffix)
+	return s.object(ctx, "virtual_routers/"+url.PathEscape(id)+"/"+suffix)
 }
 
 func modernContext(ctx context.Context) error {
@@ -160,11 +170,11 @@ func modernContext(ctx context.Context) error {
 	}
 }
 func validModernRouterID(id string) bool {
-	if id == "" || id == "detail" || id == "schema" || id == "packages" {
+	if id == "" || id == "." || id == ".." || id == "detail" || id == "schema" || id == "packages" {
 		return false
 	}
 	for _, r := range id {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '%' || r == '?' || r == '#' {
 			return false
 		}
 	}
@@ -179,7 +189,53 @@ func requireJSONField(obj map[string]json.RawMessage, name string, kind byte) er
 }
 
 type modernBody struct{ b []byte }
+type modernGuardTransport struct{ next http.RoundTripper }
+type modernGuardBody struct {
+	body   io.ReadCloser
+	ctx    context.Context
+	read   int
+	stalls int
+}
 
+func (t modernGuardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, ErrModernVirtualRouterRedirect
+	}
+	resp.Body = &modernGuardBody{body: resp.Body, ctx: req.Context()}
+	return resp, nil
+}
+func (b *modernGuardBody) Read(p []byte) (int, error) {
+	if err := modernContext(b.ctx); err != nil {
+		return 0, err
+	}
+	remaining := modernRouterResponseLimit + 1 - b.read
+	if remaining <= 0 {
+		return 0, &ModernVirtualRouterResponseError{reason: "size limit exceeded"}
+	}
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
+	n, err := b.body.Read(p)
+	b.read += n
+	if b.read > modernRouterResponseLimit {
+		return n, &ModernVirtualRouterResponseError{reason: "size limit exceeded"}
+	}
+	if n == 0 && err == nil {
+		b.stalls++
+		if b.stalls >= 100 {
+			return 0, io.ErrNoProgress
+		}
+	} else {
+		b.stalls = 0
+	}
+	return n, err
+}
+func (b *modernGuardBody) Close() error { return b.body.Close() }
 func (w *modernBody) Write(p []byte) (int, error) {
 	if len(w.b)+len(p) > modernRouterResponseLimit {
 		return 0, &ModernVirtualRouterResponseError{reason: "size limit exceeded"}
@@ -197,6 +253,8 @@ func (s *ModernVirtualRouterService) fetch(ctx context.Context, path string, val
 	}
 	body := new(modernBody)
 	hc := *s.client.guardedHTTPClient()
+	next := hc.Transport
+	hc.Transport = modernGuardTransport{next: next}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrModernVirtualRouterRedirect }
 	resp, err := s.client.do(ctx, req, body, &hc)
 	if err != nil {
@@ -222,6 +280,7 @@ func validateStrictJSON(raw []byte) error {
 		return fmt.Errorf("invalid size")
 	}
 	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.UseNumber()
 	var parse func() error
 	parse = func() error {
 		t, err := d.Token()

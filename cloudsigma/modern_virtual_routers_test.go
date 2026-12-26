@@ -57,7 +57,7 @@ func TestModernVirtualRouterMethods(t *testing.T) {
 		body       string
 	}{
 		{"summary", "/api/2.0/virtual_routers/?limit=0&offset=0", func(s *ModernVirtualRouterService) error {
-			_, _, e := s.ListRaw(context.Background(), &ModernVirtualRouterPageOptions{Limit: ptrInt(0), Offset: ptrInt(0)})
+			_, _, e := s.ListRaw(context.Background(), &ModernVirtualRouterPageOptions{Limit: modernRouterPtrInt(0), Offset: modernRouterPtrInt(0)})
 			return e
 		}, `{"meta":{},"objects":[{"n":9007199254740993,"flag":false,"null":null}],"next":"https://elsewhere.invalid/"}`},
 		{"detail", "/api/2.0/virtual_routers/detail/", func(s *ModernVirtualRouterService) error {
@@ -88,7 +88,7 @@ func TestModernVirtualRouterMethods(t *testing.T) {
 		})
 	}
 }
-func ptrInt(n int) *int { return &n }
+func modernRouterPtrInt(n int) *int { return &n }
 
 func TestModernVirtualRouterRefusals(t *testing.T) {
 	w := &modernRouterWire{t: t, path: "/api/2.0/virtual_routers/", body: `{"meta":{},"objects":[]}`}
@@ -98,7 +98,7 @@ func TestModernVirtualRouterRefusals(t *testing.T) {
 			t.Errorf("accepted ID %q", id)
 		}
 	}
-	for _, opts := range []*ModernVirtualRouterPageOptions{{Limit: ptrInt(-1)}, {Offset: ptrInt(-1)}} {
+	for _, opts := range []*ModernVirtualRouterPageOptions{{Limit: modernRouterPtrInt(-1)}, {Offset: modernRouterPtrInt(-1)}} {
 		if _, _, err := s.ListRaw(context.Background(), opts); err == nil {
 			t.Error("accepted negative pagination")
 		}
