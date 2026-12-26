@@ -15,6 +15,7 @@ from inventory import LOCAL_ACCESSORS, REVIEW, describe_key, discover, methods, 
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+SDK_PACKAGE = 'github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma'
 BASELINE = '8639e216ee0db257006ec45df715f24364e11091'
 VR = '/virtual_routers/'
 TESTS = {
@@ -48,6 +49,95 @@ ISSUES = {
     'PUT /notification_preferences/': 'Single object or bare array; declaration says 200, examples show 202. No named update binding.',
     'OPTIONS /{resource}/': 'General discovery through Client.NewRequest + Do, not a named resource service.',
 }
+
+
+def validate_test_receipt(path, required):
+    """Validate Go JSON event lifecycles; a log is not proof of provenance."""
+    packages = {}
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate JSON key in test receipt')
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError('invalid JSON constant in test receipt')
+
+    with path.open(encoding='utf-8') as receipt:
+        for line_number, raw in enumerate(receipt, 1):
+            if not raw.strip():
+                raise ValueError(f'blank line in test receipt at line {line_number}')
+            try:
+                event = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                raise ValueError(f'invalid JSON in test receipt at line {line_number}') from exc
+            if not isinstance(event, dict):
+                raise ValueError(f'invalid event in test receipt at line {line_number}')
+            action, package = event.get('Action'), event.get('Package')
+            if not isinstance(action, str) or not isinstance(package, str) or not package or action not in {
+                    'start', 'run', 'pause', 'cont', 'pass', 'fail', 'skip', 'output'}:
+                raise ValueError(f'invalid event in test receipt at line {line_number}')
+            state = packages.setdefault(package, {'started': False, 'terminal': None, 'tests': {}})
+            if state['terminal'] is not None:
+                raise ValueError('event after package terminal in test receipt')
+            if action == 'fail':
+                raise ValueError('failed Go tests; do not credit this run')
+            name = event.get('Test')
+            if 'Test' in event and (not isinstance(name, str) or not name):
+                raise ValueError('malformed test name in test receipt')
+            if action == 'start':
+                if name is not None or state['started']:
+                    raise ValueError('duplicate or malformed package start in test receipt')
+                state['started'] = True
+            elif not state['started']:
+                raise ValueError('event before package start in test receipt')
+            elif action in ('pass', 'fail', 'skip') and 'Test' not in event:
+                if action == 'skip' and package == (
+                        'github.com/cloudsigma/cloudsigma-sdk-go/docs/contract/internal/inventory'):
+                    state['terminal'] = 'skip'
+                elif action in ('pass', 'fail'):
+                    state['terminal'] = action
+                else:
+                    raise ValueError('unexpected package skip in test receipt')
+            elif action in ('run', 'pause', 'cont', 'pass', 'fail', 'skip'):
+                if not isinstance(name, str) or not name:
+                    raise ValueError('malformed test event in test receipt')
+                tests = state['tests']
+                previous = tests.get(name)
+                if action == 'run':
+                    if previous is not None:
+                        raise ValueError('duplicate test event in test receipt')
+                    tests[name] = 'run'
+                elif action in ('pause', 'cont'):
+                    if previous != ('run' if action == 'pause' else 'pause'):
+                        raise ValueError('unordered test event in test receipt')
+                    tests[name] = action
+                else:
+                    if previous not in ('run', 'cont'):
+                        raise ValueError('unpaired test terminal in test receipt')
+                    tests[name] = action
+            elif action == 'output' and name is not None:
+                if not isinstance(name, str) or state['tests'].get(name) not in ('run', 'pause', 'cont'):
+                    raise ValueError('unpaired test output in test receipt')
+
+    if SDK_PACKAGE not in packages:
+        raise ValueError('SDK package missing from test receipt')
+    for package, state in packages.items():
+        if not state['started'] or state['terminal'] not in ('pass', 'skip'):
+            raise ValueError('missing successful package terminal in test receipt')
+        if package == SDK_PACKAGE and state['terminal'] != 'pass':
+            raise ValueError('SDK package was skipped in test receipt')
+        if state['terminal'] == 'skip' and state['tests']:
+            raise ValueError('package with test events was skipped in test receipt')
+        if any(terminal not in ('pass', 'fail', 'skip') for terminal in state['tests'].values()):
+            raise ValueError('unterminated test in test receipt')
+    sdk_tests = packages[SDK_PACKAGE]['tests']
+    missing = sorted(test for test in required if sdk_tests.get(test) != 'pass')
+    if missing:
+        raise ValueError(('witnesses not passed', missing))
 
 
 # Per-method qualifications apply only when the reviewed binding is present.
@@ -195,18 +285,7 @@ def main():
     for op, test in TESTS.items():
         linked[op].add(test)
     if args.tests:
-        passed = set()
-        for raw in args.tests.read_text().splitlines():
-            if not raw.startswith('{'):
-                continue
-            event = json.loads(raw)
-            if event.get('Action') == 'fail':
-                raise ValueError('failed Go tests; do not credit this run')
-            if event.get('Action') == 'pass' and event.get('Test'):
-                passed.add(event['Test'])
-        missing = set().union(*linked.values()) - passed
-        if missing:
-            raise ValueError(('witnesses not run', sorted(missing)))
+        validate_test_receipt(args.tests, set().union(*linked.values()))
     for key, names in sorted(bindings.items()):
         verb, path, action = key
         op = describe_key(key)
