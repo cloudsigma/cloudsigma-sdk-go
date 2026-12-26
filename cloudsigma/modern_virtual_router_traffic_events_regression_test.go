@@ -194,13 +194,57 @@ func TestModernTrafficEventsRegressionExactLimitAndStall(t *testing.T) {
 		t.Fatalf("exact limit err=%v page=%v closes=%d", err, page != nil, body.closes)
 	}
 	reads := 0
-	body = &trafficEventsRegressionBody{read: func([]byte) (int, error) { reads++; return 0, nil }}
+	body = &trafficEventsRegressionBody{read: func([]byte) (int, error) {
+		reads++
+		// Terminate independently if the SDK ever loses its no-progress guard.
+		if reads > 201 {
+			return 0, errors.New("stall fixture safety limit reached")
+		}
+		return 0, nil
+	}}
 	tr = &trafficEventsRegressionTransport{fn: func(r *http.Request) (*http.Response, error) {
 		return trafficEventsRegressionResponse(r, 200, body, http.Header{"Content-Type": {"application/json"}}), nil
 	}}
 	_, _, err = NewClient(NewTokenCredentialsProvider("offline"), WithHTTPClient(&http.Client{Transport: tr})).ModernVirtualRouters().TrafficEventsRaw(context.Background(), "router-id", ModernVirtualRouterTrafficEventsOptions{Limit: 1, Format: "json"})
 	if !errors.Is(err, io.ErrNoProgress) || reads != 100 || body.closes != 1 || tr.calls.Load() != 1 {
 		t.Fatalf("stall err=%v reads=%d closes=%d calls=%d", err, reads, body.closes, tr.calls.Load())
+	}
+}
+
+func TestModernTrafficEventsRegressionOverflowProbe(t *testing.T) {
+	// The prefix alone would be a valid page. Count bytes consumed, not just
+	// the bytes retained, including the read that crosses the limit.
+	prefix := `{}` + strings.Repeat(" ", modernRouterResponseLimit-2)
+	for _, tc := range []struct {
+		name string
+		tail string
+		err  error
+	}{
+		{"overflow-with-eof", " ", io.EOF},
+		{"overflow-with-error", " ", errors.New("synthetic read failure")},
+		{"unread-remainder", strings.Repeat(" ", 65536), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.NewReader(prefix + tc.tail)
+			consumed := 0
+			body := &trafficEventsRegressionBody{read: func(p []byte) (int, error) {
+				n, err := src.Read(p)
+				consumed += n
+				if n > 0 && src.Len() == 0 && tc.err != nil {
+					return n, tc.err
+				}
+				return n, err
+			}}
+			tr := &trafficEventsRegressionTransport{fn: func(r *http.Request) (*http.Response, error) {
+				return trafficEventsRegressionResponse(r, http.StatusOK, body, http.Header{"Content-Type": {"application/json"}}), nil
+			}}
+			client := NewClient(NewTokenCredentialsProvider("offline"), WithHTTPClient(&http.Client{Transport: tr}))
+			page, _, err := client.ModernVirtualRouters().TrafficEventsRaw(context.Background(), "router-id", ModernVirtualRouterTrafficEventsOptions{Limit: 1, Format: "json"})
+			var size *ModernVirtualRouterResponseError
+			if page != nil || !errors.As(err, &size) || consumed != modernRouterResponseLimit+1 || body.closes != 1 || tr.calls.Load() != 1 {
+				t.Fatalf("page=%t err=%T bytes=%d closes=%d calls=%d", page != nil, err, consumed, body.closes, tr.calls.Load())
+			}
+		})
 	}
 }
 
