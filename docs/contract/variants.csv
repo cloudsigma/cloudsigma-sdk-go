@@ -23,10 +23,11 @@ POST /drives/{uuid}/action/?do=clone,avoid,missing,Availability-group placement 
 POST /drives/{uuid}/action/?do=resize,ephemeral drive,partial,"Separate drive type, same HTTP operation",unverified
 POST /keypairs/,generate,partial,No private key material in logs or fixtures,unverified
 POST /keypairs/,import,partial,No private key material in logs or fixtures,unverified
+POST /remotesnapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,Optional drive overrides and placement hint; HTTP 202 is not completion. Guide examples use local URLs; remote support must be verified independently.,unverified
 POST /servers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /servers/{uuid}/action/?do=clone,avoid,partial,Availability-group placement hint,unverified
 POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint,unverified
-POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,CloneRaw accepts only the ID,unverified
+POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,Optional drive overrides and placement hint; HTTP 202 is not completion.,unverified
 POST /subscriptions/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit true,missing,Distinguish omission; assess spending and renewal before live use,unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit false,missing,Distinguish omission; assess spending and renewal before live use,unverified
@@ -38,6 +39,8 @@ POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=clone
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=import,missing,catalogue; import remaps object identities and group references.,unverified
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=delete,missing,object_uuids; remove references before deleting an object in use.,unverified
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=bindings,missing,bindings; provide the desired collection of supported rule bindings.,unverified
+PUT /notification_preferences/,single object,missing,Bare JSON payload. Declaration says 200; examples show 202. No delivery inference.,unverified
+PUT /notification_preferences/,array of objects,missing,Bare JSON payload. Declaration says 200; examples show 202. No delivery inference.,unverified
 PUT /servers/{uuid}/,drive attachment,partial,"Preserve siblings and identity, verify resulting state",unverified
 PUT /servers/{uuid}/,NIC configuration,partial,"Preserve siblings and identity, verify resulting state",unverified
 PUT /servers/{uuid}/,KVM options,partial,"Preserve siblings and identity, verify resulting state",unverified
