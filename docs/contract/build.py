@@ -32,24 +32,25 @@ ISSUES = {
     'POST /drives/upload/': 'Raw stream, Basic, Content-Length; /drive/ prose conflicts with /drives/ declaration; no replay or implicit trust of supplied host.',
     'POST /drives/': 'Missing avoid placement query; distinguish absent and explicit zero.',
     'POST /drives/{uuid}/action/?do=clone': 'Missing avoid query. Wait separately for asynchronous completion.',
-    'GET /usage/': 'Require bounded poll_time window. Slash differs in example.',
+    'GET /usage/': 'Historical usage supports bounded poll_time windows; examples vary in trailing slash. No automatic traversal or completion inference.',
     'GET /remotesnapshots/': 'List uses detail only. Examples target local snapshots, not evidence of remote behavior.',
-    'POST /backupschedulers/': 'Create local snapshot or remote backup; preserve disabled/notification flags and type-specific fields.',
+    'POST /backupschedulers/': 'Creates a remote backup or local snapshot according to type; preserve disabled/notification flags and verify the selected variant.',
     'POST /accounts/action/?do=login': 'Cookie and CSRF lifecycle missing. Caller-managed logout does not imply login support.',
     'POST /accounts/action/?do=check_login_with_return_uuid': 'Missing leading slash in declaration; simple login check does not return UUID.',
     'POST /subscriptions/{id}/action/?do=extend': 'Calculator is not an extension. Spending authority required for live orders.',
     'POST /subscriptions/{id}/action/?do=auto_renew': 'Explicit bool vs toggle; no blind retry or unattended orders.',
-    'GET /jobs/{uuid}/': 'Opaque response preserved; no terminal-state waiter.',
+    'GET /jobs/{uuid}/': 'Wait helper polls this operation but does not establish terminal completion semantics; preserve opaque response and verify states.',
     'GET /logs/schema/': 'No Go NEXT evidence. Provider errors must be recorded independently.',
     'GET /discount/': 'Documentation repeats this operation; counted once.',
     'GET /ips/{address}/': 'Declaration uses UUID; examples use an address. Confirm both identifiers before tightening.',
-    'GET /snapshots/detail/': 'No drive selector. Detail example and item-filter signature disagree.',
-    'GET /remotesnapshots/detail/': 'No drive selector. Remote guide contains local examples.',
+    'GET /snapshots/detail/': 'Detail examples and item-filter signature disagree on drive selection; summary/detail page helpers are separate from single-item reads.',
+    'GET /remotesnapshots/detail/': 'Detail examples and item-filter signature disagree on drive selection; remote guide also contains local examples.',
+    'PUT /notification_preferences/': 'SDK sends the preference object directly; documentation declares batch response 200 while examples show 202. Do not infer asynchronous completion.',
     'OPTIONS /{resource}/': 'General discovery through Client.NewRequest + Do, not a named resource service.',
 }
 
 
-def effective_formats(key):
+def effective_formats(key, names, status):
     verb, path, action = key
     if path.endswith('/download/'):
         return [('application/octet-stream', 'partial', 'identity, full body only')]
@@ -63,13 +64,15 @@ def effective_formats(key):
     if verb == 'DELETE':
         return [('no-content', None, '204 alone is not proof of absence')]
     if path.startswith(VR):
-        return [('json', 'missing', 'router guides specify JSON')]
+        # Format support may inherit operation status only for a named binding;
+        # an unimplemented route stays missing even though its guide says JSON.
+        return [('json', None if names else 'missing', 'router guides specify JSON')]
     if path.endswith('/upload/'):
         return [('unspecified', 'missing', 'request is a raw octet stream; response needs provider evidence')]
     return [('json', None, 'default; 2xx empty bodies and action acknowledgements need separate checks')]
 
 
-def variants(key, pages):
+def variants(key, pages, names):
     verb, path, action = key
     if action == 'edit_policy_objects':
         for tr in pages['virtualrouters_policy_objects'].xpath('//table/tbody/tr'):
@@ -81,16 +84,16 @@ def variants(key, pages):
                 yield 'configuration:' + name[15:], 'missing', sources.BASE + name + '.html'
     if path in ('/backupschedulers/', '/backupschedulers/detail/') and verb in ('GET', 'POST'):
         for kind in ('backup', 'snapshot'):
-            yield ('query.' if verb == 'GET' else 'body.') + 'type=' + kind, ('partial' if verb == 'GET' else 'missing'), 'Remote backup vs local copy-on-write snapshot'
+            support = 'partial' if verb == 'GET' or path == '/backupschedulers/' and 'BackupSchedulers.Create' in names else 'missing'
+            yield ('query.' if verb == 'GET' else 'body.') + 'type=' + kind, support, 'Remote backup vs local copy-on-write snapshot; preserve type-specific fields'
     if path == '/tags/{uuid}/{resource_type}/':
         for name in ('servers', 'drives', 'ips', 'vlans'):
             yield 'resource_type=' + name, 'partial', 'Named resource filter; page envelope requires verification'
     if path == '/servers/{uuid}/' and verb == 'DELETE':
         for scope in ('all_drives', 'cdroms', 'disks'):
             yield 'recurse=' + scope, 'partial', 'Destructive; offline evidence only, never apply to account collections'
-    if (path, action) in [('/servers/{uuid}/action/', 'start'), ('/servers/{uuid}/action/', 'clone'),
-                           ('/drives/', ''), ('/drives/{uuid}/action/', 'clone')] and verb == 'POST':
-        yield 'avoid', 'partial' if path.startswith('/servers') else 'missing', 'Availability-group placement hint'
+    if (path, action) in [('/servers/{uuid}/action/', 'start'), ('/drives/', '')] and verb == 'POST':
+        yield 'avoid', 'partial' if path.startswith('/servers') else 'missing', 'Availability-group placement hint; omitted and explicit zero remain distinct'
     if path in ('/snapshots/{uuid}/', '/remotesnapshots/{uuid}/') and verb == 'GET':
         yield 'drive', 'missing', 'Item signature vs detail filter example conflicts; remote guide uses local path'
     if verb == 'POST' and path in ('/servers/', '/drives/', '/tags/', '/acls/', '/subscriptions/', '/bservers/'):
@@ -109,7 +112,7 @@ def variants(key, pages):
     if path == '/drives/{uuid}/action/' and action == 'resize':
         yield 'ephemeral drive', 'partial', 'Separate drive type, same HTTP operation'
     if path == '/snapshots/{uuid}/action/':
-        yield 'clone with overrides/avoid', 'missing', 'CloneRaw accepts only the ID'
+        yield 'clone with overrides/avoid', 'partial' if 'CloneWithOptions' in names else 'missing', 'CloneWithOptions accepts options for this exact local/remote operation; no inferred avoid support'
 
 
 def emit(name, headers, rows, verify):
@@ -175,6 +178,10 @@ def main():
         evidence = refs[key]
         router = path.startswith(VR)
         note = ISSUES.get(op)
+        if op == 'POST /snapshots/{uuid}/action/?do=clone' and names:
+            note = 'CloneWithOptions is a named local snapshot binding; do not infer remote-snapshot semantics or avoid placement support.'
+        if op == 'POST /remotesnapshots/{uuid}/action/?do=clone' and names:
+            note = 'CloneWithOptions is a named remote snapshot binding; do not infer local-snapshot semantics or avoid placement support.'
         if not note and router:
             note = ('Modern router API. Legacy paths not equivalent. Use revision guards, confirm readiness and entitlement.'
                     if verb != 'GET' else 'Modern router API not covered by historic virtualrouters/; qualify per entitlement.')
@@ -217,10 +224,10 @@ def main():
             request = 'owner-only profile export'
         if router and verb == 'PUT':
             statuses.update(('400', '409') if path.endswith('/{uuid}/') else ('409',))
-        formats = effective_formats(key)
+        formats = effective_formats(key, names, status)
         for fmt, specific, detail in formats:
             reps.append((op, fmt, specific or status, detail, 'unverified'))
-        for variant, support, details in variants(key, pages):
+        for variant, support, details in variants(key, pages, names):
             options.append((op, variant, support, details, 'unverified'))
         operations.append((op, verb, path, action, status, '; '.join(names),
                            '; '.join(n + symbols[n][1] for n in names), '; '.join(symbols[n][0] for n in names),
@@ -261,7 +268,7 @@ def main():
     emit('exceptions', 'guide pre_index reason', exclusions, args.check)
     used = {n for names in bindings.values() for n in names}
     emit('unmapped_sdk', 'method source signature disposition',
-         ((n, *symbols[n], 'legacy or undeclared here; preserve pending clarification') for n in sorted(set(symbols) - used)), args.check)
+         ((n, *symbols[n], 'local accessor only; not an HTTP operation' if n in {'Client.Usage', 'Client.ModernVirtualRouters'} else 'legacy or undeclared here; preserve pending clarification') for n in sorted(set(symbols) - used)), args.check)
     print('operations', len(operations), dict(Counter(r[4] for r in operations)), 'modern routers',
           sum(r[2].startswith(VR) for r in operations), 'representations', len(reps), 'request variants', len(options))
     print('directional paths', len(fields), dict(Counter(r[1] for r in fields)), 'reviewed assertion links',

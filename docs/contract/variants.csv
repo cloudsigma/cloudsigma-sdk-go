@@ -2,10 +2,10 @@ operation,selector,disposition,notes,live
 DELETE /servers/{uuid}/,recurse=all_drives,partial,"Destructive; offline evidence only, never apply to account collections",unverified
 DELETE /servers/{uuid}/,recurse=cdroms,partial,"Destructive; offline evidence only, never apply to account collections",unverified
 DELETE /servers/{uuid}/,recurse=disks,partial,"Destructive; offline evidence only, never apply to account collections",unverified
-GET /backupschedulers/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
-GET /backupschedulers/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
-GET /backupschedulers/detail/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
-GET /backupschedulers/detail/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+GET /backupschedulers/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+GET /backupschedulers/detail/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+GET /backupschedulers/detail/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
 GET /remotesnapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
 GET /snapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
 GET /tags/{uuid}/{resource_type}/,resource_type=servers,partial,Named resource filter; page envelope requires verification,unverified
@@ -13,20 +13,18 @@ GET /tags/{uuid}/{resource_type}/,resource_type=drives,partial,Named resource fi
 GET /tags/{uuid}/{resource_type}/,resource_type=ips,partial,Named resource filter; page envelope requires verification,unverified
 GET /tags/{uuid}/{resource_type}/,resource_type=vlans,partial,Named resource filter; page envelope requires verification,unverified
 POST /acls/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /backupschedulers/,body.type=backup,missing,Remote backup vs local copy-on-write snapshot,unverified
-POST /backupschedulers/,body.type=snapshot,missing,Remote backup vs local copy-on-write snapshot,unverified
+POST /backupschedulers/,body.type=backup,missing,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+POST /backupschedulers/,body.type=snapshot,missing,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
 POST /bservers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /drives/,avoid,missing,Availability-group placement hint,unverified
+POST /drives/,avoid,missing,Availability-group placement hint; omitted and explicit zero remain distinct,unverified
 POST /drives/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /drives/upload/,with filename suffix,missing,Ignored filename; reconcile singular vs plural path,unverified
-POST /drives/{uuid}/action/?do=clone,avoid,missing,Availability-group placement hint,unverified
 POST /drives/{uuid}/action/?do=resize,ephemeral drive,partial,"Separate drive type, same HTTP operation",unverified
 POST /keypairs/,generate,partial,No private key material in logs or fixtures,unverified
 POST /keypairs/,import,partial,No private key material in logs or fixtures,unverified
 POST /servers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /servers/{uuid}/action/?do=clone,avoid,partial,Availability-group placement hint,unverified
-POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint,unverified
-POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,CloneRaw accepts only the ID,unverified
+POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint; omitted and explicit zero remain distinct,unverified
+POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,CloneWithOptions accepts options for this exact local/remote operation; no inferred avoid support,unverified
 POST /subscriptions/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit true,missing,Distinguish omission; assess spending and renewal before live use,unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit false,missing,Distinguish omission; assess spending and renewal before live use,unverified
