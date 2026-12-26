@@ -263,7 +263,63 @@ LEGACY_UNMATCHED = frozenset({
 LOCAL_ACCESSORS = frozenset({'Client.Usage', 'Client.ModernVirtualRouters'})
 
 
-def discover(pages):
+REVIEWED_DESCRIPTORS = {
+    'Client.Usage': ('cloudsigma/usage.go:77', '() *UsageService'),
+    'Client.ModernVirtualRouters': ('cloudsigma/modern_virtual_routers.go:35', '() *ModernVirtualRouterService'),
+    'BackupSchedulers.Create': ('cloudsigma/backup_scheduler_create.go:124', '(ctx context.Context, input *BackupSchedulerCreateRequest) (BackupScheduler, *Response, error)'),
+    'RemoteSnapshots.ListSummaryPage': ('cloudsigma/snapshot_reads_page_raw.go:216', '(ctx context.Context, opts *SnapshotSummaryPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
+    'RemoteSnapshots.CloneWithOptions': ('cloudsigma/snapshot_clone_options.go:38', '(ctx context.Context, id string, options *SnapshotCloneOptions) (map[string]json.RawMessage, *Response, error)'),
+    'Usage.ListRaw': ('cloudsigma/usage.go:83', '(ctx context.Context, opts UsageListOptions) (*UsagePage, *Response, error)'),
+    'Jobs.Wait': ('cloudsigma/jobs_wait.go:72', '(ctx context.Context, id string, opts JobsWaitOptions) (map[string]json.RawMessage, *Response, error)'),
+    'NotificationPreferences.UpdateRaw': ('cloudsigma/notification_preferences_update.go:136', '(ctx context.Context, input NotificationPreferencesUpdateRequest) (*NotificationPreferences, *Response, error)'),
+    'Snapshots.ListSummaryPage': ('cloudsigma/snapshot_reads_page_raw.go:188', '(ctx context.Context, opts *SnapshotSummaryPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
+    'Snapshots.ListDetailPage': ('cloudsigma/snapshot_reads_page_raw.go:202', '(ctx context.Context, opts *SnapshotDetailPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
+    'Snapshots.CloneWithOptions': ('cloudsigma/snapshot_clone_options.go:31', '(ctx context.Context, id string, options *SnapshotCloneOptions) (map[string]json.RawMessage, *Response, error)'),
+    'RemoteSnapshots.ListDetailPage': ('cloudsigma/snapshot_reads_page_raw.go:230', '(ctx context.Context, opts *SnapshotDetailPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
+    'ModernVirtualRouter.ListRaw': ('cloudsigma/modern_virtual_routers.go:45', '(ctx context.Context, opts *ModernVirtualRouterPageOptions) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.ListDetailRaw': ('cloudsigma/modern_virtual_routers.go:50', '(ctx context.Context, opts *ModernVirtualRouterPageOptions) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.GetRaw': ('cloudsigma/modern_virtual_routers.go:100', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.SchemaRaw': ('cloudsigma/modern_virtual_routers.go:129', '(ctx context.Context) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.PackagesRaw': ('cloudsigma/modern_virtual_routers.go:134', '(ctx context.Context) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.ServiceCapabilitiesRaw': ('cloudsigma/modern_virtual_routers.go:139', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.ResourceProfileRaw': ('cloudsigma/modern_virtual_routers.go:144', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.ApplicationCatalogueRaw': ('cloudsigma/modern_virtual_router_status.go:10', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.BackupsRaw': ('cloudsigma/modern_virtual_router_status.go:15', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.DomainFilteringReportRaw': ('cloudsigma/modern_virtual_router_status.go:20', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.HARaw': ('cloudsigma/modern_virtual_router_status.go:25', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.IPSecCapabilitiesRaw': ('cloudsigma/modern_virtual_router_status.go:30', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.IPSecStatusRaw': ('cloudsigma/modern_virtual_router_status.go:35', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.PolicyObjectsRaw': ('cloudsigma/modern_virtual_router_status.go:40', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+    'ModernVirtualRouter.RoutingStatusRaw': ('cloudsigma/modern_virtual_router_status.go:45', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
+}
+
+
+def apply_reviewed_bindings(bindings, available):
+    """Keep the baseline mandatory. Only opt in exact, reviewed additions."""
+    required = {name for names in bindings.values() for name in names}
+    absent = (required | LEGACY_UNMATCHED) - available.keys()
+    if absent:
+        raise ValueError(('missing baseline methods', sorted(absent)))
+    additions = [name for names in REVIEWED_ADDITIONS.values() for name in names]
+    reviewed = set(additions)
+    if (len(reviewed) != len(additions) or reviewed & (required | LEGACY_UNMATCHED | LOCAL_ACCESSORS)
+            or required & (LEGACY_UNMATCHED | LOCAL_ACCESSORS) or LEGACY_UNMATCHED & LOCAL_ACCESSORS
+            or reviewed | LOCAL_ACCESSORS != REVIEWED_DESCRIPTORS.keys()):
+        raise ValueError('inconsistent reviewed method classifications')
+    if not REVIEWED_ADDITIONS.keys() <= bindings.keys():
+        raise ValueError('reviewed addition targets an undocumented operation')
+    unknown = available.keys() - required - LEGACY_UNMATCHED - REVIEWED_DESCRIPTORS.keys()
+    if unknown:
+        raise ValueError(('unreviewed exported methods', sorted(unknown)))
+    for name in available.keys() & REVIEWED_DESCRIPTORS.keys():
+        if available[name] != REVIEWED_DESCRIPTORS[name]:
+            raise ValueError(('reviewed method descriptor changed', name))
+    # Return new lists; repeated calls with different inputs cannot leak credit.
+    return {key: names + [name for name in REVIEWED_ADDITIONS.get(key, ()) if name in available]
+            for key, names in bindings.items()}
+
+
+def discover(pages, available=None):
     references = defaultdict(list)
     bindings = {}
     for verb, path, *rest in table(BINDINGS):
@@ -294,54 +350,7 @@ def discover(pages):
                 router_actions.add(action)
             bindings[key] = []
             references[key].append((page, section, 'guide/table'))
-    # Additions are conditional across the reviewed baseline and projection.
-    # They may only bind when the exact reviewed method is present in the source
-    # inventory; build() validates each active symbol and unknown symbols remain
-    # fail-closed in unmapped_sdk.csv. Never replace or filter baseline names.
-    available = methods(ROOT)
-    reviewed_descriptors = {
-        'Client.Usage': ('cloudsigma/usage.go:77', '() *UsageService'),
-        'Client.ModernVirtualRouters': ('cloudsigma/modern_virtual_routers.go:35', '() *ModernVirtualRouterService'),
-        'BackupSchedulers.Create': ('cloudsigma/backup_scheduler_create.go:124', '(ctx context.Context, input *BackupSchedulerCreateRequest) (BackupScheduler, *Response, error)'),
-        'RemoteSnapshots.ListSummaryPage': ('cloudsigma/snapshot_reads_page_raw.go:216', '(ctx context.Context, opts *SnapshotSummaryPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
-        'RemoteSnapshots.CloneWithOptions': ('cloudsigma/snapshot_clone_options.go:38', '(ctx context.Context, id string, options *SnapshotCloneOptions) (map[string]json.RawMessage, *Response, error)'),
-        'Usage.ListRaw': ('cloudsigma/usage.go:83', '(ctx context.Context, opts UsageListOptions) (*UsagePage, *Response, error)'),
-        'Jobs.Wait': ('cloudsigma/jobs_wait.go:72', '(ctx context.Context, id string, opts JobsWaitOptions) (map[string]json.RawMessage, *Response, error)'),
-        'NotificationPreferences.UpdateRaw': ('cloudsigma/notification_preferences_update.go:136', '(ctx context.Context, input NotificationPreferencesUpdateRequest) (*NotificationPreferences, *Response, error)'),
-        'Snapshots.ListSummaryPage': ('cloudsigma/snapshot_reads_page_raw.go:188', '(ctx context.Context, opts *SnapshotSummaryPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
-        'Snapshots.ListDetailPage': ('cloudsigma/snapshot_reads_page_raw.go:202', '(ctx context.Context, opts *SnapshotDetailPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
-        'Snapshots.CloneWithOptions': ('cloudsigma/snapshot_clone_options.go:31', '(ctx context.Context, id string, options *SnapshotCloneOptions) (map[string]json.RawMessage, *Response, error)'),
-        'RemoteSnapshots.ListDetailPage': ('cloudsigma/snapshot_reads_page_raw.go:230', '(ctx context.Context, opts *SnapshotDetailPageOptions) (*SnapshotCollectionRaw, *Response, error)'),
-        'ModernVirtualRouter.ListRaw': ('cloudsigma/modern_virtual_routers.go:45', '(ctx context.Context, opts *ModernVirtualRouterPageOptions) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.ListDetailRaw': ('cloudsigma/modern_virtual_routers.go:50', '(ctx context.Context, opts *ModernVirtualRouterPageOptions) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.GetRaw': ('cloudsigma/modern_virtual_routers.go:100', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.SchemaRaw': ('cloudsigma/modern_virtual_routers.go:129', '(ctx context.Context) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.PackagesRaw': ('cloudsigma/modern_virtual_routers.go:134', '(ctx context.Context) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.ServiceCapabilitiesRaw': ('cloudsigma/modern_virtual_routers.go:139', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.ResourceProfileRaw': ('cloudsigma/modern_virtual_routers.go:144', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.ApplicationCatalogueRaw': ('cloudsigma/modern_virtual_router_status.go:10', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.BackupsRaw': ('cloudsigma/modern_virtual_router_status.go:15', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.DomainFilteringReportRaw': ('cloudsigma/modern_virtual_router_status.go:20', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.HARaw': ('cloudsigma/modern_virtual_router_status.go:25', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.IPSecCapabilitiesRaw': ('cloudsigma/modern_virtual_router_status.go:30', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.IPSecStatusRaw': ('cloudsigma/modern_virtual_router_status.go:35', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.PolicyObjectsRaw': ('cloudsigma/modern_virtual_router_status.go:40', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-        'ModernVirtualRouter.RoutingStatusRaw': ('cloudsigma/modern_virtual_router_status.go:45', '(ctx context.Context, id string) (map[string]json.RawMessage, *Response, error)'),
-    }
-    for key, names in REVIEWED_ADDITIONS.items():
-        if key not in bindings:
-            raise ValueError(('reviewed addition targets an undocumented operation', key))
-        active = []
-        for name in names:
-            descriptor = reviewed_descriptors.get(name)
-            if descriptor is None:
-                raise ValueError(('reviewed method lacks descriptor', name))
-            if name in available:
-                if available[name] != descriptor:
-                    raise ValueError(('reviewed method descriptor changed', name, available[name], descriptor))
-                active.append(name)
-        if active:
-            bindings[key] = list(dict.fromkeys(bindings[key] + active))
+    bindings = apply_reviewed_bindings(bindings, methods(ROOT) if available is None else available)
     observed = set()
     for name, tree in pages.items():
         if name.startswith('virtualrouters'):
@@ -350,16 +359,6 @@ def discover(pages):
         raise ValueError(('router actions changed', observed ^ router_actions))
     if set(references) != set(bindings):
         raise ValueError(('review these operations', set(references) ^ set(bindings)))
-    unmatched = set(available) - {name for names in bindings.values() for name in names}
-    unexpected = unmatched - LEGACY_UNMATCHED - LOCAL_ACCESSORS
-    if unexpected:
-        raise ValueError(('unreviewed exported methods', sorted(unexpected)))
-    absent_legacy = LEGACY_UNMATCHED - unmatched
-    if absent_legacy:
-        raise ValueError(('required legacy dispositions no longer unmatched', sorted(absent_legacy)))
-    for name in LOCAL_ACCESSORS & set(available):
-        if available[name] != reviewed_descriptors[name]:
-            raise ValueError(('local accessor descriptor changed', name, available[name], reviewed_descriptors[name]))
     for refs in references.values():
         for page, anchor, _ in refs:
             if not pages[page].xpath('//*[@id=$key]', key=anchor):

@@ -2,10 +2,10 @@ operation,selector,disposition,notes,live
 DELETE /servers/{uuid}/,recurse=all_drives,partial,"Destructive; offline evidence only, never apply to account collections",unverified
 DELETE /servers/{uuid}/,recurse=cdroms,partial,"Destructive; offline evidence only, never apply to account collections",unverified
 DELETE /servers/{uuid}/,recurse=disks,partial,"Destructive; offline evidence only, never apply to account collections",unverified
-GET /backupschedulers/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
-GET /backupschedulers/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
-GET /backupschedulers/detail/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
-GET /backupschedulers/detail/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+GET /backupschedulers/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/detail/,query.type=backup,partial,Remote backup vs local copy-on-write snapshot,unverified
+GET /backupschedulers/detail/,query.type=snapshot,partial,Remote backup vs local copy-on-write snapshot,unverified
 GET /remotesnapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
 GET /snapshots/{uuid}/,drive,missing,Item signature vs detail filter example conflicts; remote guide uses local path,unverified
 GET /tags/{uuid}/{resource_type}/,resource_type=servers,partial,Named resource filter; page envelope requires verification,unverified
@@ -13,18 +13,21 @@ GET /tags/{uuid}/{resource_type}/,resource_type=drives,partial,Named resource fi
 GET /tags/{uuid}/{resource_type}/,resource_type=ips,partial,Named resource filter; page envelope requires verification,unverified
 GET /tags/{uuid}/{resource_type}/,resource_type=vlans,partial,Named resource filter; page envelope requires verification,unverified
 POST /acls/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /backupschedulers/,body.type=backup,missing,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
-POST /backupschedulers/,body.type=snapshot,missing,Remote backup vs local copy-on-write snapshot; preserve type-specific fields,unverified
+POST /backupschedulers/,body.type=backup,missing,Remote backup vs local copy-on-write snapshot,unverified
+POST /backupschedulers/,body.type=snapshot,missing,Remote backup vs local copy-on-write snapshot,unverified
 POST /bservers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /drives/,avoid,missing,Availability-group placement hint; omitted and explicit zero remain distinct,unverified
+POST /drives/,avoid,missing,Availability-group placement hint,unverified
 POST /drives/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /drives/upload/,with filename suffix,missing,Ignored filename; reconcile singular vs plural path,unverified
+POST /drives/{uuid}/action/?do=clone,avoid,missing,Availability-group placement hint,unverified
 POST /drives/{uuid}/action/?do=resize,ephemeral drive,partial,"Separate drive type, same HTTP operation",unverified
 POST /keypairs/,generate,partial,No private key material in logs or fixtures,unverified
 POST /keypairs/,import,partial,No private key material in logs or fixtures,unverified
+POST /remotesnapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,Optional drive overrides and placement hint; HTTP 202 is not completion. Guide examples use local URLs; remote support must be verified independently.,unverified
 POST /servers/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
-POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint; omitted and explicit zero remain distinct,unverified
-POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,CloneWithOptions accepts options for this exact local/remote operation; no inferred avoid support,unverified
+POST /servers/{uuid}/action/?do=clone,avoid,partial,Availability-group placement hint,unverified
+POST /servers/{uuid}/action/?do=start,avoid,partial,Availability-group placement hint,unverified
+POST /snapshots/{uuid}/action/?do=clone,clone with overrides/avoid,missing,Optional drive overrides and placement hint; HTTP 202 is not completion.,unverified
 POST /subscriptions/,multiple objects,partial,"Collection envelope; validate every member, not only first",unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit true,missing,Distinguish omission; assess spending and renewal before live use,unverified
 POST /subscriptions/{id}/action/?do=auto_renew,explicit false,missing,Distinguish omission; assess spending and renewal before live use,unverified
@@ -36,6 +39,8 @@ POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=clone
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=import,missing,catalogue; import remaps object identities and group references.,unverified
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=delete,missing,object_uuids; remove references before deleting an object in use.,unverified
 POST /virtual_routers/{uuid}/action/?do=edit_policy_objects,body.operation=bindings,missing,bindings; provide the desired collection of supported rule bindings.,unverified
+PUT /notification_preferences/,single object,missing,Bare JSON payload. Declaration says 200; examples show 202. No delivery inference.,unverified
+PUT /notification_preferences/,array of objects,missing,Bare JSON payload. Declaration says 200; examples show 202. No delivery inference.,unverified
 PUT /servers/{uuid}/,drive attachment,partial,"Preserve siblings and identity, verify resulting state",unverified
 PUT /servers/{uuid}/,NIC configuration,partial,"Preserve siblings and identity, verify resulting state",unverified
 PUT /servers/{uuid}/,KVM options,partial,"Preserve siblings and identity, verify resulting state",unverified
