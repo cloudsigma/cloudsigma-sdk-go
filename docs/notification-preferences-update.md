@@ -1,7 +1,35 @@
 # Updating notification preferences safely
 
-`NotificationPreferences.UpdateRaw` sends one `PUT /notification_preferences/` using either a raw single object or an explicit raw array of objects. It preserves member bytes (including `false`, `null`, unknown fields, and large numeric lexemes); it does not infer merge, ownership, delivery, or completion semantics. A successful response is returned as a raw envelope, including opaque `{}` acknowledgements. If `objects` is present, it must be an array of objects.
+`client.NotificationPreferences.UpdateRaw` sends one `PUT /notification_preferences/`.
+Use `cloudsigma.SingleNotificationPreference` with a JSON object or
+`cloudsigma.MultipleNotificationPreferences` with a nonempty JSON array of
+objects. Neither constructor adds an `objects` wrapper. Both copy the input.
 
-The API prose says `200 OK`, while examples show `202 Accepted`; both are accepted as acknowledgements. A 202 is not evidence that downstream processing is complete. The operation sends once, refuses all redirects before Location parsing or cookie application, and caps response reads at 8 MiB with bounded overflow detection. A malformed or oversized successful response may mean the server applied the write but the acknowledgement could not be safely parsed. Do not blindly retry: the outcome can be unknown. New policy errors are deliberately sanitized and omit request URLs and response bodies; ordinary HTTP failures retain the SDK's standard typed error and request-ID handling.
+```go
+// Construct the request only. Use a contact URI from your own account.
+request, err := cloudsigma.SingleNotificationPreference(json.RawMessage(`{
+  "contact": "/api/2.0/notification_contacts/example/",
+  "medium": "email", "type": "trial_expire", "value": false
+}`))
+```
 
-No polling, retry, or provider-side behavior is assumed. Use synthetic data in tests; this method does not itself perform a live preference change unless called by an application.
+Import `encoding/json` and `github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma`.
+Check the constructor error before calling the update with a bounded context.
+The JSON encoder may compact whitespace and escape strings. Explicit `false`,
+`null`, unknown members, array order and numeric lexemes are preserved. This
+is structural validation, not confirmation of contact ownership or eligibility.
+Duplicate keys, invalid UTF-8 and nesting above 128 levels are refused.
+
+The [API reference](https://docs.cloudsigma.com/en/latest/notification_preferences.html#updating)
+lists `200 OK`; its examples show `202 Accepted`. Both are acknowledgements,
+not proof of a completed change or notification delivery. The SDK applies its
+usual 2xx policy but requires a single JSON response object. If present,
+`objects` must be an array of objects. An opaque `{}` is not proof of a match.
+
+The SDK does not retry, follow redirects, poll or traverse pagination. It
+reads at most 8 MiB plus one overflow detection byte and stops on 100 empty
+reads. A custom transport must honor cancellation and must not replay writes.
+On transport failure, cancellation, redirect or an invalid acknowledgement,
+the service may have applied the change. **Reconcile before retrying.**
+Check for a nil response on error. Ordinary HTTP failures use the shared
+error policy. Treat contact data, raw responses and legacy errors as sensitive.

@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-const notificationPreferencesMaxResponseBytes int64 = 8 << 20
+const notificationPreferencesMaxResponseBytes = 8 << 20
 
 var (
 	errNotificationPreferencesRedirect         = errors.New("notification preferences update redirect refused; outcome unknown")
@@ -21,22 +21,23 @@ var (
 type notificationPreferencesBoundedTransport struct{ next http.RoundTripper }
 
 func (t notificationPreferencesBoundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The resource-action guard owns redirects and any orphaned responses.
 	resp, err := t.next.RoundTrip(req)
-	if err != nil {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
+	if err != nil || resp == nil {
 		return nil, err
 	}
-	if resp != nil && resp.Body != nil {
-		resp.Body = &notificationPreferencesLimitedBody{ReadCloser: resp.Body, remaining: notificationPreferencesMaxResponseBytes}
+	if resp.Body != nil {
+		resp.Body = &notificationPreferencesLimitedBody{
+			ReadCloser: resp.Body, ctx: req.Context(), remaining: notificationPreferencesMaxResponseBytes,
+		}
 	}
 	return resp, nil
 }
 
 type notificationPreferencesLimitedBody struct {
 	io.ReadCloser
-	remaining  int64
+	ctx        context.Context
+	remaining  int
 	emptyReads int
 	tooLarge   bool
 }
@@ -45,25 +46,20 @@ func (b *notificationPreferencesLimitedBody) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if b.tooLarge {
 		return 0, errNotificationPreferencesResponseTooLarge
 	}
-	// Read at most one byte beyond the cap, so overflow is detected without
-	// allowing Client.do or the shared error decoder to buffer an unbounded body.
-	if b.remaining < 0 {
+	// Never pass the detection byte through to the shared error capture.
+	// The underlying Reader may return the last bytes and EOF together.
+	n, err := b.ReadCloser.Read(p[:min(len(p), b.remaining+1)])
+	if n > b.remaining {
 		b.tooLarge = true
-		return 0, errNotificationPreferencesResponseTooLarge
+		return b.remaining, errNotificationPreferencesResponseTooLarge
 	}
-	max := b.remaining + 1
-	if int64(len(p)) > max {
-		p = p[:max]
-	}
-	n, err := b.ReadCloser.Read(p)
-	if n > int(b.remaining) {
-		b.tooLarge = true
-		return 0, errNotificationPreferencesResponseTooLarge
-	}
-	b.remaining -= int64(n)
+	b.remaining -= n
 	if n == 0 && err == nil {
 		b.emptyReads++
 		if b.emptyReads >= 100 {
@@ -93,31 +89,19 @@ func SingleNotificationPreference(raw json.RawMessage) (NotificationPreferencesU
 	return newNotificationPreferencesUpdateRequest(raw, '{', "object")
 }
 
-// MultipleNotificationPreferences constructs a request containing a JSON array
-// of preference objects. The input is copied and validated as one complete JSON
-// array; individual objects are retained raw and not semantically validated.
+// MultipleNotificationPreferences copies a nonempty JSON array of preference
+// objects. It validates the shape, not provider-specific preference semantics.
 func MultipleNotificationPreferences(raw json.RawMessage) (NotificationPreferencesUpdateRequest, error) {
 	return newNotificationPreferencesUpdateRequest(raw, '[', "array")
 }
 
 func newNotificationPreferencesUpdateRequest(raw json.RawMessage, shape byte, name string) (NotificationPreferencesUpdateRequest, error) {
-	b := bytes.TrimSpace(raw)
+	b := bytes.Trim(raw, " \t\r\n")
 	if len(b) == 0 || b[0] != shape || !utf8.Valid(b) || !json.Valid(b) {
 		return NotificationPreferencesUpdateRequest{}, fmt.Errorf("notification preferences request must be a valid JSON %s", name)
 	}
-	if err := rejectNotificationPreferenceDuplicateKeys(b); err != nil {
-		return NotificationPreferencesUpdateRequest{}, fmt.Errorf("invalid notification preferences request JSON")
-	}
-	if shape == '[' {
-		var objects []json.RawMessage
-		if err := json.Unmarshal(b, &objects); err != nil || objects == nil || len(objects) == 0 {
-			return NotificationPreferencesUpdateRequest{}, fmt.Errorf("notification preferences request must be a JSON array")
-		}
-		for _, object := range objects {
-			if len(bytes.TrimSpace(object)) == 0 || bytes.TrimSpace(object)[0] != '{' {
-				return NotificationPreferencesUpdateRequest{}, fmt.Errorf("notification preferences array entries must be objects")
-			}
-		}
+	if err := validatePreferenceJSON(context.Background(), b, shape); err != nil {
+		return NotificationPreferencesUpdateRequest{}, err
 	}
 	return NotificationPreferencesUpdateRequest{kind: shape, raw: append(json.RawMessage(nil), b...)}, nil
 }
@@ -131,22 +115,29 @@ func (r NotificationPreferencesUpdateRequest) MarshalJSON() ([]byte, error) {
 	return append([]byte(nil), r.raw...), nil
 }
 
+// Preserve transport and read causes for errors.Is without formatting
+// a URL, the request body or a provider diagnostic in this operation's error.
+type preferenceWriteError struct{ cause error }
+
+func (e *preferenceWriteError) Error() string {
+	return "notification preferences update failed; outcome unknown"
+}
+func (e *preferenceWriteError) Unwrap() error { return e.cause }
+
 // UpdateRaw sends one PUT /notification_preferences/ request and returns the
 // complete raw collection envelope. The documented success status is
 // inconsistent (200 in prose, 202 in examples); both are retained as normal
 // Client.Do successes, along with any other 2xx status. This is only an API
-// acknowledgement: no delivery/account change is asserted. No retry, polling,
-// pagination, or follow-up request is made. Existing Client.Do decoding,
-// typed legacy errors, request ID, and response closure rules apply.
+// acknowledgement: no delivery/account change is asserted. The SDK does not
+// retry, poll, paginate or follow redirects. Responses are limited to 8 MiB.
+// After a send, an error can mean an unknown outcome: reconcile before retrying.
+// The shared HTTP error policy and response closure rules still apply.
 // Docs: https://docs.cloudsigma.com/en/latest/notification_preferences.html
 func (s *NotificationPreferencesService) UpdateRaw(ctx context.Context, input NotificationPreferencesUpdateRequest) (*NotificationPreferences, *Response, error) {
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("notification preferences update requires a context")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if _, err := input.MarshalJSON(); err != nil {
 		return nil, nil, err
 	}
 	req, err := s.client.NewRequest(http.MethodPut, "notification_preferences/", input)
@@ -156,135 +147,118 @@ func (s *NotificationPreferencesService) UpdateRaw(ctx context.Context, input No
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	// Never offer the transport a way to reconstruct this write. Refuse
+	// redirects before net/http can parse Location or apply Set-Cookie.
+	req.GetBody = nil
 	httpClient := s.client.guardedHTTPClient()
-	httpClient.Transport = resourceActionTransport{next: notificationPreferencesBoundedTransport{next: httpClient.Transport}, refusal: errNotificationPreferencesRedirect}
-	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return errNotificationPreferencesRedirect }
+	guard := resourceActionTransport{next: httpClient.Transport, refusal: errNotificationPreferencesRedirect}
+	httpClient.Transport = notificationPreferencesBoundedTransport{next: guard}
 	var body bytes.Buffer
 	resp, err := s.client.do(ctx, req, &body, httpClient)
 	if err != nil {
 		if errors.Is(err, errNotificationPreferencesRedirect) {
 			return nil, nil, errNotificationPreferencesRedirect
 		}
+		if resp == nil && !errors.Is(err, errNotificationPreferencesResponseTooLarge) {
+			return nil, nil, &preferenceWriteError{cause: err}
+		}
 		return nil, resp, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if !json.Valid(body.Bytes()) {
+	if !utf8.Valid(body.Bytes()) || !json.Valid(body.Bytes()) {
 		return nil, nil, fmt.Errorf("notification_preferences response must be one complete JSON value")
 	}
-	if err := rejectNotificationPreferenceDuplicateKeys(body.Bytes()); err != nil {
+	if err := validatePreferenceJSON(ctx, body.Bytes(), 0); err != nil {
 		return nil, nil, err
 	}
-	value, err := parseNotificationPreferencesEnvelope(body.Bytes())
-	if err != nil {
-		return nil, nil, err
-	}
-	if objects, ok := (*value)["objects"]; ok {
-		trimmed := bytes.TrimSpace(objects)
-		if len(trimmed) == 0 || trimmed[0] != '[' {
-			return nil, nil, fmt.Errorf("notification_preferences objects must be an array")
-		}
-		var members []json.RawMessage
-		if err := json.Unmarshal(trimmed, &members); err != nil {
-			return nil, nil, fmt.Errorf("notification_preferences objects must be an array")
-		}
-		for _, member := range members {
-			m := bytes.TrimSpace(member)
-			if len(m) == 0 || m[0] != '{' {
-				return nil, nil, fmt.Errorf("notification_preferences objects entries must be objects")
-			}
-		}
+	var value NotificationPreferences
+	if err := json.Unmarshal(body.Bytes(), &value); err != nil {
+		return nil, nil, errors.New("notification preferences acknowledgement must be an object")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	return value, resp, nil
+	return &value, resp, nil
 }
 
-// rejectNotificationPreferenceDuplicateKeys rejects ambiguous JSON object keys
-// at every nesting level while leaving accepted raw field bytes untouched.
-func rejectNotificationPreferenceDuplicateKeys(data []byte) error {
+// For syntactically valid JSON, check keys, depth and row shapes in one
+// token walk. A zero requestShape means a response envelope. Do not
+// allocate an additional slice of all rows or convert numbers to float64.
+func validatePreferenceJSON(ctx context.Context, data []byte, requestShape byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	depth := 0
-	var parse func() error
-	parse = func() error {
-		tok, err := dec.Token()
-		if err != nil {
+	const (
+		anyValue = iota
+		object
+		objectArray
+		envelope
+	)
+	var walk func(int, int) error
+	walk = func(depth, want int) error {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		delim, ok := tok.(json.Delim)
-		if !ok {
+		token, err := dec.Token()
+		if err != nil {
+			return errors.New("invalid notification preferences JSON")
+		}
+		delim, container := token.(json.Delim)
+		if (want == object || want == envelope) && delim != '{' || want == objectArray && delim != '[' {
+			return errors.New("invalid notification preferences object or array")
+		}
+		if !container {
 			return nil
+		}
+		if depth >= 128 {
+			return errors.New("notification preferences nesting exceeds limit")
 		}
 		switch delim {
 		case '{':
-			depth++
-			if depth > 128 {
-				return fmt.Errorf("JSON nesting too deep")
-			}
-			seen := make(map[string]struct{})
+			seen := make(map[string]bool)
 			for dec.More() {
-				keyToken, err := dec.Token()
-				if err != nil {
-					return err
+				k, err := dec.Token()
+				key, ok := k.(string)
+				if err != nil || !ok || seen[key] {
+					return errors.New("invalid or duplicate notification preferences key")
 				}
-				key, ok := keyToken.(string)
-				if !ok {
-					return fmt.Errorf("invalid JSON object key")
+				seen[key] = true
+				child := anyValue
+				if want == envelope && key == "objects" {
+					child = objectArray
 				}
-				if _, exists := seen[key]; exists {
-					return fmt.Errorf("duplicate JSON object key")
-				}
-				seen[key] = struct{}{}
-				if err := parse(); err != nil {
+				if err := walk(depth+1, child); err != nil {
 					return err
 				}
 			}
-			_, err = dec.Token()
-			depth--
-			return err
 		case '[':
-			depth++
-			if depth > 128 {
-				return fmt.Errorf("JSON nesting too deep")
+			if depth == 0 && requestShape == '[' && !dec.More() {
+				return errors.New("notification preferences batch must not be empty")
+			}
+			child := anyValue
+			if want == objectArray {
+				child = object
 			}
 			for dec.More() {
-				if err := parse(); err != nil {
+				if err := walk(depth+1, child); err != nil {
 					return err
 				}
 			}
-			_, err := dec.Token()
-			depth--
-			return err
 		default:
-			return fmt.Errorf("unexpected JSON delimiter")
+			return errors.New("invalid notification preferences structure")
 		}
+		if _, err := dec.Token(); err != nil {
+			return errors.New("invalid notification preferences JSON")
+		}
+		return nil
 	}
-	if err := parse(); err != nil {
-		return err
+	want := envelope
+	switch requestShape {
+	case '{':
+		want = object
+	case '[':
+		want = objectArray
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("trailing JSON data")
-	}
-	return nil
-}
-
-func parseNotificationPreferencesEnvelope(data []byte) (*NotificationPreferences, error) {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || data[0] != '{' {
-		return nil, fmt.Errorf("notification_preferences response must be an object")
-	}
-	var fields map[string]json.RawMessage
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&fields); err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		return nil, fmt.Errorf("notification_preferences response must be an object")
-	}
-	value := NotificationPreferences(fields)
-	return &value, nil
+	return walk(0, want)
 }
