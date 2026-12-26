@@ -271,9 +271,8 @@ def main():
     bindings, refs = discover(pages, symbols)
     examples, schemas, fragments, exclusions = example_fields(pages, bindings)
     proof = witnesses(ROOT)
-    mandatory_proof = dict(proof)
-    optional_proof = optional_witnesses(ROOT, bindings)
-    if set(mandatory_proof) & set(optional_proof):
+    optional_proof = optional_witnesses(ROOT, bindings, reviewed_only=True)
+    if proof.keys() & optional_proof.keys():
         raise ValueError('optional witness overlaps mandatory witness')
     unknown_optional = set(optional_proof) - set(examples)
     if unknown_optional:
