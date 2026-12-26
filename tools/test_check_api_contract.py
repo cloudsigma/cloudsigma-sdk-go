@@ -148,5 +148,72 @@ class PrivateCliTests(unittest.TestCase):
         self.assertEqual(result.stderr, b'api contract gate failed\n')
 
 
+class ContractSummaryTests(unittest.TestCase):
+    result = b'...\n' + b'-' * 70 + b'\nRan 3 tests in 0.108s\n\nOK\n'
+
+    def test_requires_one_complete_successful_discovery(self):
+        self.assertEqual(gate.contract_test_count(b'', self.result), 3)
+        single = self.result.replace(b'...', b'.').replace(b'3 tests', b'1 test')
+        self.assertEqual(gate.contract_test_count(b'', single), 1)
+
+    def test_never_credits_an_unrelated_ok_or_skipped_suite(self):
+        skipped = self.result.replace(b'OK', b'OK (skipped=1)')
+        zero = self.result.replace(b'3 tests', b'0 tests')
+        for stderr in (b'', zero, skipped, b'OK\n' + skipped, self.result + zero,
+                       self.result + skipped, self.result + b'FAILED (failures=1)\n',
+                       self.result.replace(b'OK', b'OK (expected failures=1)'),
+                       self.result.replace(b'3 tests', b'2 tests'),
+                       self.result.replace(b'...', b'.s.'), self.result[:-3]):
+            with self.subTest(stderr=stderr), self.assertRaises(gate.GateError):
+                gate.contract_test_count(b'', stderr)
+        with self.assertRaises(gate.GateError):
+            gate.contract_test_count(self.result, self.result)
+
+    def test_hidden_or_missing_verifier_inputs_are_not_clean(self):
+        from unittest.mock import patch
+
+        paths = ('tools/check-api-contract.py', 'tools/test_check_api_contract.py',
+                 'docs/contract/build.py', 'docs/contract/sources.py', 'docs/contract/sources.json')
+        clean = ''.join('H ' + path + '\0' for path in paths)
+        with patch.object(gate, 'git', return_value=clean):
+            gate.check_index_flags(gate.ROOT, {})
+        for flags in (clean.split('\0', 1)[1], clean + 'S new-package/code.go\0',
+                      clean + 'h go.sum\0', clean + 's tools/extra.py\0'):
+            with self.subTest(flags=flags), patch.object(gate, 'git', return_value=flags):
+                with self.assertRaises(gate.GateError):
+                    gate.check_index_flags(gate.ROOT, {})
+
+    def test_private_filesystem_error_after_valid_head(self):
+        import contextlib
+        import io
+        import runpy
+        import subprocess
+        from unittest.mock import patch
+
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=gate.ROOT, text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / 'private-snapshot'
+            snapshot.mkdir()
+            args = [str(SCRIPT), '--snapshot', str(snapshot), '--expected-head', head]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            original = Path.resolve
+            reached = []
+
+            def resolve(path, *args, **kwargs):
+                if path == snapshot:
+                    reached.append(path)
+                    raise PermissionError(13, 'PRIVATE_FS_CANARY', str(path))
+                return original(path, *args, **kwargs)
+
+            with (patch.object(sys, 'argv', args), patch.object(Path, 'resolve', resolve),
+                  contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout),
+                  self.assertRaises(SystemExit) as caught):
+                runpy.run_path(str(SCRIPT), run_name='__main__')
+            self.assertEqual(reached, [snapshot])
+            self.assertEqual(caught.exception.code, 2)
+            self.assertEqual(stdout.getvalue(), '')
+            self.assertEqual(stderr.getvalue(), 'api contract gate failed\n')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -29,6 +29,10 @@ class GateError(Exception):
     pass
 
 
+class InputChanged(GateError):
+    """The checkout or documentation changed during a verification run."""
+
+
 class PrivateArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse embeds raw argv tokens and values in its default diagnostic.
@@ -101,9 +105,14 @@ def tree_fingerprint(root):
 
 
 def check_index_flags(root, env):
-    flags = git(root, 'ls-files', '-v', '--', 'go.mod', 'go.sum', 'cloudsigma', 'docs/contract', 'tools', env=env)
-    if any(line and line[0] in {'S', 's', 'h'} for line in flags.splitlines()):
-        raise GateError('Git index has assume-unchanged or skip-worktree source flags')
+    flags = git(root, 'ls-files', '-v', '-z', env=env).split('\0')
+    if any(entry and not entry.startswith('H ') for entry in flags):
+        raise GateError('Git index has hidden or unmerged source entries')
+    tracked = {entry[2:] for entry in flags if entry}
+    required = {'tools/check-api-contract.py', 'tools/test_check_api_contract.py',
+                'docs/contract/build.py', 'docs/contract/sources.py', 'docs/contract/sources.json'}
+    if not required.issubset(tracked):
+        raise GateError('required verifier inputs are not tracked')
 
 
 def ignored_untracked(root, env):
@@ -146,8 +155,24 @@ def validate_head(value):
         raise GateError('expected-head must be a full lowercase Git SHA-1')
 
 
+def contract_test_count(stdout, stderr):
+    # Default unittest discovery writes one dot per success and one final
+    # summary to stderr. Do not join an unrelated OK to a later skipped run.
+    summary = re.fullmatch(
+        rb'(\.+)\n-{70}\nRan ([1-9][0-9]{0,6}) (test|tests) in [0-9]+\.[0-9]+s\n\nOK\n',
+        stderr,
+    )
+    if stdout or not summary:
+        raise GateError('contract unit-test suite was empty, skipped or incomplete')
+    count = int(summary[2])
+    if count != len(summary[1]) or (summary[3] == b'test') != (count == 1):
+        raise GateError('contract unit-test count does not match progress')
+    return count
+
+
 def main():
-    parser = PrivateArgumentParser(description='Verify a local API contract checkout', allow_abbrev=False)
+    parser = PrivateArgumentParser(prog='check-api-contract.py',
+                                   description='Verify a local API contract checkout', allow_abbrev=False)
     parser.add_argument('--snapshot', required=True, type=Path)
     parser.add_argument('--expected-head', required=True)
     args = parser.parse_args()
@@ -157,6 +182,9 @@ def main():
         raise GateError('run from the checkout root')
     if Path(__file__).resolve().parent != root / 'tools':
         raise GateError('verifier is not located in the checkout tools directory')
+    temporary = Path(tempfile.gettempdir()).resolve()
+    if temporary.is_relative_to(root) or temporary.is_relative_to(args.snapshot.resolve()):
+        raise GateError('temporary output must be outside the checkout and snapshot')
     py_path = Path(lxml.__file__).resolve().parent.parent
     env = {'PATH': os.environ.get('PATH', os.defpath), 'HOME': os.environ.get('HOME', '/nonexistent'), 'LC_ALL': 'C',
            'GOWORK': 'off', 'GOPROXY': 'off', 'GOTOOLCHAIN': 'local', 'GOENV': 'off', 'GOFLAGS': '',
@@ -166,6 +194,7 @@ def main():
     head = git(root, 'rev-parse', 'HEAD', env=env)
     if head != args.expected_head:
         raise GateError('checkout HEAD does not match expected-head')
+    tree = git(root, 'rev-parse', 'HEAD^{tree}', env=env)
     top = git(root, 'rev-parse', '--show-toplevel', env=env)
     if Path(top).resolve() != root:
         raise GateError('Git checkout root mismatch')
@@ -194,22 +223,25 @@ def main():
         receipt_digest = hash_file(receipt)
         run([sys.executable, '-B', str(CONTRACT / 'build.py'), str(args.snapshot), '--check', '--tests', str(receipt)], cwd=root, env=env)
         receipt_counts = validate_receipt(receipt)
-    unit_output = run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(CONTRACT), '-p', 'test_*.py'], cwd=root, env=env)
-    unit_text = unit_output[1].decode('utf-8', 'replace')
-    match = re.search(r'^Ran ([0-9]+) tests? in [0-9.]+s$', unit_text, re.MULTILINE)
-    if not match or int(match.group(1)) < 1 or not re.search(r'^OK$', unit_text, re.MULTILINE):
-        raise GateError('contract unit-test suite was empty, skipped or incomplete')
+        if hash_file(receipt) != receipt_digest:
+            raise GateError('test receipt changed during verification')
+    unit_count = contract_test_count(*run(
+        [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(CONTRACT), '-p', 'test_*.py'],
+        cwd=root, env=env,
+    ))
     lxml_version = run([sys.executable, '-B', '-c', 'import lxml;print(lxml.__version__)'], cwd=root, env=env)[0].decode().strip()
-    if git(root, 'rev-parse', 'HEAD', env=env) != head or git(root, 'status', '--porcelain=v1', '--untracked-files=all', env=env):
-        raise GateError('checkout changed during verification')
+    if (git(root, 'rev-parse', 'HEAD', env=env) != head
+            or git(root, 'rev-parse', 'HEAD^{tree}', env=env) != tree
+            or git(root, 'status', '--porcelain=v1', '--untracked-files=all', env=env)):
+        raise InputChanged()
     check_index_flags(root, env)
     if ignored_untracked(root, env):
         raise GateError('ignored untracked files appeared during verification')
     if tree_fingerprint(root) != source_digest or check_snapshot(args.snapshot) != snapshot_lock or hash_file(CONTRACT / 'sources.json') != source_lock_digest:
-        raise GateError('source or snapshot changed during verification')
-    print(json.dumps({'result': 'pass', 'head': head, 'tree': git(root, 'rev-parse', 'HEAD^{tree}', env=env),
+        raise InputChanged()
+    print(json.dumps({'result': 'pass', 'head': head, 'tree': tree,
                       'source_lock_sha256': source_lock_digest, 'snapshot_sha256': snapshot_lock, 'go_test_jsonl_sha256': receipt_digest,
-                      'go': version_go, 'python': version_py, 'lxml': lxml_version, 'contract_tests': int(match.group(1)),
+                      'go': version_go, 'python': version_py, 'lxml': lxml_version, 'contract_tests': unit_count,
                       'sdk_test_count': receipt_counts['sdk_tests'], 'sdk_subtest_count': receipt_counts['sdk_subtests'],
                       'sdk_package': SDK_PACKAGE, 'test_receipt': 'fresh; all SDK tests passed; no SDK skips/failures',
                       'scope': 'local-only; unauthenticated; no live provider requests; not hosted-CI evidence'},
@@ -286,7 +318,10 @@ def unique_pairs(pairs):
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (GateError, OSError, ValueError, json.JSONDecodeError):
+    except InputChanged:
+        print('api contract gate failed: source or snapshot changed during verification', file=sys.stderr)
+        sys.exit(2)
+    except (GateError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         # Exception messages may contain private filesystem paths or input text.
         print('api contract gate failed', file=sys.stderr)
         sys.exit(2)
