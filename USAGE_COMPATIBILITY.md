@@ -1,5 +1,20 @@
-# Historical usage compatibility
+# Historical usage
 
-`client.Usage().ListRaw(ctx, cloudsigma.UsageListOptions{PollTimeGT: "2024-04-01", PollTimeLT: "2024-04-02"})` reads one page from `GET /usage/`. Both date-only bounds are required, valid calendar dates, and exclusive. Set `Limit` to a non-nil `*int` to send it; `Limit: &zero` deliberately requests all matching records but still does not traverse pages. Returned envelope and record fields are raw JSON, preserving amount strings and other numeric lexemes without billing assumptions.
+Import `github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma`. Given a configured `client` and a context `ctx`, request a single page:
 
-Example import path: `github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma` (package name `cloudsigma`). The SDK implementation validates the contract offline; provider acceptance of the documented slash-terminated route and query behavior has not been live-verified. Documentation’s example omits the slash although the route declaration includes it; this method uses the declared slash path and does not retry an alternate route. The endpoint’s offset support is not assumed and the method does not follow pagination links. Non-2xx responses retain the HTTP status via the SDK’s existing error path; its legacy error decoder expects an array, so an object-shaped error body can produce a JSON type-mismatch error alongside the non-nil status-bearing response rather than an `ErrorResponse`.
+```go
+limit := 1500
+page, resp, err := client.Usage().ListRaw(ctx, cloudsigma.UsageListOptions{
+    PollTimeGT: "2024-04-01",
+    PollTimeLT: "2024-04-02",
+    Limit:      &limit,
+})
+```
+
+Both date-only bounds are **exclusive**. Supply valid, increasing `YYYY-MM-DD` dates (years 0001–9999). Nil `Limit` leaves the size to the provider. An explicit zero requests all matching records, still subject to the 8 MiB response cap. The reader never follows pagination links or retries. It rejects duplicate keys, malformed records and JSON nested more than 128 levels deep.
+
+On success, `(*page)["meta"]` and `(*page)["objects"]` are raw JSON. Decode `objects` with `json.Unmarshal` into `[]cloudsigma.UsageRecord` to retain exact amount strings, fractional timestamps, numeric tokens and unknown fields. The SDK does not infer billing units or totals. Treat usage data, HTTP errors and request IDs as sensitive.
+
+On error, check `resp` for nil before inspecting its status. The shared legacy HTTP error decoder expects an array. An object-shaped error body can yield a JSON type mismatch alongside a status-bearing response instead of an `ErrorResponse`. For 301/302/303/307/308 the SDK refuses the redirect before parsing the target or applying cookies and returns only the status and request ID, not the body or target.
+
+The public reference declares `GET /usage/`, but its example omits the trailing slash. This method uses only the declared route. Slash handling, provider filtering and pagination have not been verified live. No offset support is assumed. This reader is separate from current and burst usage.

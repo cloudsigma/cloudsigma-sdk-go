@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +13,8 @@ import (
 )
 
 const usageMaxResponseBytes = 8 << 20
+
+var errUsageRedirect = errors.New("usage redirect refused")
 
 // UsageService provides one bounded historical usage page. It is separate from
 // CurrentUsage and burst usage; it does not calculate billing or traverse pages.
@@ -76,17 +77,21 @@ func usageDecodeObject(data []byte, dst *map[string]json.RawMessage) error {
 func (c *Client) Usage() *UsageService { return (*UsageService)(&c.common) }
 
 // ListRaw fetches exactly one GET /usage/ page for a strict, exclusive date
-// range. No next-link traversal, retries, or redirects are performed. The
-// operation validates the envelope and preserves every object field as raw JSON.
+// range. It accepts at most 8 MiB and 128 levels of JSON nesting, rejects
+// duplicate keys and preserves every object field as raw JSON. It never
+// follows pagination links or redirects and does not retry requests.
 func (s *UsageService) ListRaw(ctx context.Context, opts UsageListOptions) (*UsagePage, *Response, error) {
+	if ctx == nil {
+		return nil, nil, errors.New("usage requires a context")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if !usageValidDate(opts.PollTimeGT) || !usageValidDate(opts.PollTimeLT) {
+	lo, errLo := time.Parse("2006-01-02", opts.PollTimeGT)
+	hi, errHi := time.Parse("2006-01-02", opts.PollTimeLT)
+	if errLo != nil || errHi != nil || lo.Year() == 0 || hi.Year() == 0 {
 		return nil, nil, errors.New("usage bounds must be valid YYYY-MM-DD dates")
 	}
-	lo, _ := time.Parse("2006-01-02", opts.PollTimeGT)
-	hi, _ := time.Parse("2006-01-02", opts.PollTimeLT)
 	if !lo.Before(hi) {
 		return nil, nil, errors.New("usage lower date must precede upper date")
 	}
@@ -109,231 +114,203 @@ func (s *UsageService) ListRaw(ctx context.Context, opts UsageListOptions) (*Usa
 	return s.usageDo(ctx, req)
 }
 
-func usageValidDate(value string) bool {
-	if len(value) != len("2006-01-02") {
-		return false
-	}
-	parsed, err := time.Parse("2006-01-02", value)
-	return err == nil && parsed.Format("2006-01-02") == value
-}
-
 func (s *UsageService) usageDo(ctx context.Context, req *http.Request) (*UsagePage, *Response, error) {
-	// Client.do owns request dispatch, status decoding, and error-detail lifecycle.
-	// Keep its policy while adding a per-operation bounded response transport.
+	// Keep the shared destination checks, status decoding and error details.
+	// guardedHTTPClient returns a per-call copy, not the caller's client.
 	client := s.client
-	httpClient := *client.guardedHTTPClient()
-	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	capture := &usageBodyCapture{}
-	httpClient.Transport = usageBoundedTransport{base: httpClient.Transport, capture: capture}
-	var body usageBuffer
-	response, err := client.do(ctx, req, &body, &httpClient)
+	hc := client.guardedHTTPClient()
+	transport := &usageBoundedTransport{next: hc.Transport}
+	hc.Transport = transport
+	var body bytes.Buffer
+	response, err := client.do(ctx, req, &body, hc)
+	if transport.redirect != nil {
+		return nil, transport.redirect, errUsageRedirect
+	}
+	// Client.do returns nil on a failed copy of a 2xx body. Keep the HTTP
+	// metadata even in that case; a partial page is never a valid result.
+	if response == nil && transport.first != nil {
+		response = newResponse(transport.first)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, response, ctxErr
+	}
 	if err != nil {
 		return nil, response, err
 	}
-	if capture.readErr != nil {
-		return nil, response, capture.readErr
+	page, err := usageParsePage(ctx, body.Bytes())
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, response, ctxErr
 	}
-	page, err := usageParsePage(body.Bytes())
-	if err != nil {
-		return nil, response, err
-	}
-	return page, response, nil
+	return page, response, err
 }
 
-type usageBuffer struct{ bytes.Buffer }
-
-// usageBoundedTransport makes c.do's reader context-aware and caps both successful
-// and error entities. Redirect Location is removed before legacy error decoding.
+// This transport belongs to one request. It sits between the SDK's origin
+// guard and net/http's Location parsing, cookie updates and redirect policy.
 type usageBoundedTransport struct {
-	base    http.RoundTripper
-	capture *usageBodyCapture
+	next     http.RoundTripper
+	first    *http.Response
+	redirect *Response
 }
 
-type usageBodyCapture struct{ readErr error }
-
-func (t usageBoundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
+func (t *usageBoundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, err
 	}
-	resp, err := base.RoundTrip(req)
-	if err != nil || resp == nil {
-		return resp, err
+	if resp == nil {
+		return nil, errors.New("missing usage HTTP response")
 	}
-	if resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 303 || resp.StatusCode == 307 || resp.StatusCode == 308 {
-		resp.Header.Del("Location")
+	switch resp.StatusCode {
+	case 301, 302, 303, 307, 308:
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		// Only expose the status and request ID. In particular, do not read
+		// the body, mutate shared headers, or pass Set-Cookie to a client jar.
+		h := make(http.Header)
+		if id := resp.Header.Get(headerRequestID); id != "" {
+			h.Set(headerRequestID, id)
+		}
+		t.redirect = newResponse(&http.Response{
+			StatusCode: resp.StatusCode,
+			Status:     strconv.Itoa(resp.StatusCode) + " " + http.StatusText(resp.StatusCode),
+			Header:     h,
+			Body:       http.NoBody,
+		})
+		return nil, errUsageRedirect
 	}
 	if resp.Body != nil {
-		resp.Body = &usageResponseBody{ctx: req.Context(), reader: resp.Body, remaining: usageMaxResponseBytes + 1, capture: t.capture, preserveResponse: resp.StatusCode >= 200 && resp.StatusCode <= 299}
+		resp.Body = &usageResponseBody{ctx: req.Context(), ReadCloser: resp.Body, remaining: usageMaxResponseBytes}
 	}
+	t.first = resp
 	return resp, nil
 }
 
 type usageResponseBody struct {
-	ctx              context.Context
-	reader           io.ReadCloser
-	remaining        int
-	stalls           int
-	capture          *usageBodyCapture
-	preserveResponse bool
+	io.ReadCloser
+	ctx       context.Context
+	remaining int
+	stalls    int
 }
 
 func (b *usageResponseBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	if err := b.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if b.remaining <= 0 {
-		return 0, errors.New("usage response exceeds size limit")
-	}
-	if len(p) > b.remaining {
-		p = p[:b.remaining]
-	}
-	n, err := b.reader.Read(p)
-	b.remaining -= n
-	if b.remaining == 0 && err == nil {
+	// Read at most one extra byte. A Reader can return data and EOF together.
+	n, err := b.ReadCloser.Read(p[:min(len(p), b.remaining+1)])
+	if n > b.remaining {
+		n, b.remaining = b.remaining, 0
 		return n, errors.New("usage response exceeds size limit")
 	}
-	if n == 0 && err == nil {
+	b.remaining -= n
+	if n > 0 {
+		b.stalls = 0
+	} else if err == nil {
 		b.stalls++
 		if b.stalls >= 100 {
-			err = errors.New("usage response read made no progress")
+			return 0, io.ErrNoProgress
 		}
-	} else if n > 0 {
-		b.stalls = 0
-	}
-	if err != nil && err != io.EOF && b.preserveResponse {
-		if b.capture != nil {
-			b.capture.readErr = err
-		}
-		return n, io.EOF
 	}
 	return n, err
 }
-func (b *usageResponseBody) Close() error { return b.reader.Close() }
 
-func usageReadBounded(ctx context.Context, r io.Reader, max int) ([]byte, error) {
-	buf := make([]byte, 0, min(max, 32*1024))
-	tmp := make([]byte, 32*1024)
-	stalls := 0
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		remaining := max + 1 - len(buf)
-		if remaining <= 0 {
-			return nil, errors.New("usage response exceeds size limit")
-		}
-		n, err := r.Read(tmp[:min(len(tmp), remaining)])
-		if n > 0 {
-			buf = append(buf, tmp[:n]...)
-			stalls = 0
-		}
-		if len(buf) > max {
-			return nil, errors.New("usage response exceeds size limit")
-		}
-		if err == io.EOF {
-			return buf, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			stalls++
-			if stalls >= 100 {
-				return nil, errors.New("usage response read made no progress")
-			}
-		}
-	}
-}
-
-func usageParsePage(data []byte) (*UsagePage, error) {
-	if err := usageRejectDuplicateKeys(data); err != nil {
+func usageParsePage(ctx context.Context, data []byte) (*UsagePage, error) {
+	// Validate each record during the duplicate-key walk. Never build a
+	// second slice of all records or decode their amounts into float64.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := usageParseValue(ctx, dec, 0, usageEnvelope); err != nil {
 		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("usage response has trailing or malformed JSON")
 	}
 	var envelope map[string]json.RawMessage
-	if err := usageDecodeObject(data, &envelope); err != nil {
-		return nil, err
-	}
-	metaRaw, hasMeta := envelope["meta"]
-	objectsRaw, hasObjects := envelope["objects"]
-	if !hasMeta || !hasObjects || len(bytes.TrimSpace(metaRaw)) == 0 || bytes.TrimSpace(metaRaw)[0] != '{' || len(bytes.TrimSpace(objectsRaw)) == 0 || bytes.TrimSpace(objectsRaw)[0] != '[' {
-		return nil, errors.New("usage response has invalid collection envelope")
-	}
-	var records []json.RawMessage
-	if err := json.Unmarshal(objectsRaw, &records); err != nil {
-		return nil, errors.New("usage response has invalid objects")
-	}
-	for _, raw := range records {
-		trimmed := bytes.TrimSpace(raw)
-		if len(trimmed) == 0 || trimmed[0] != '{' {
-			return nil, errors.New("usage response contains a non-object record")
-		}
-		var row map[string]json.RawMessage
-		if err := json.Unmarshal(trimmed, &row); err != nil {
-			return nil, errors.New("usage response contains an invalid record")
-		}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, errors.New("invalid usage JSON object")
 	}
 	page := UsagePage(envelope)
 	return &page, nil
 }
 
-// usageRejectDuplicateKeys checks every object recursively before map decoding,
-// since encoding/json otherwise silently accepts ambiguous repeated keys.
-func usageRejectDuplicateKeys(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := usageParseValue(dec); err != nil {
+type usageKind int
+
+const (
+	usageAny usageKind = iota
+	usageEnvelope
+	usageObject
+	usageRows
+)
+
+func usageParseValue(ctx context.Context, dec *json.Decoder, depth int, want usageKind) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return errors.New("usage response has trailing or malformed JSON")
-	}
-	return nil
-}
-
-func usageParseValue(dec *json.Decoder) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return errors.New("invalid usage JSON")
 	}
-	delim, ok := tok.(json.Delim)
-	if !ok {
+	delim, container := tok.(json.Delim)
+	if (want == usageEnvelope || want == usageObject) && delim != '{' || want == usageRows && delim != '[' {
+		return errors.New("invalid usage collection shape")
+	}
+	if !container {
 		return nil
+	}
+	if depth >= 128 {
+		return errors.New("usage response nesting exceeds limit")
 	}
 	switch delim {
 	case '{':
-		seen := map[string]bool{}
+		seen := make(map[string]bool)
 		for dec.More() {
-			keyToken, err := dec.Token()
-			if err != nil {
-				return errors.New("invalid usage JSON")
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return errors.New("invalid usage JSON")
+			token, err := dec.Token()
+			key, ok := token.(string)
+			if err != nil || !ok {
+				return errors.New("invalid usage JSON key")
 			}
 			if seen[key] {
 				return errors.New("usage response contains duplicate object keys")
 			}
 			seen[key] = true
-			if err := usageParseValue(dec); err != nil {
+			child := usageAny
+			if want == usageEnvelope {
+				switch key {
+				case "meta":
+					child = usageObject
+				case "objects":
+					child = usageRows
+				}
+			}
+			if err := usageParseValue(ctx, dec, depth+1, child); err != nil {
 				return err
 			}
 		}
-		if _, err := dec.Token(); err != nil {
-			return errors.New("invalid usage JSON")
+		if want == usageEnvelope && (!seen["meta"] || !seen["objects"]) {
+			return errors.New("incomplete usage collection")
 		}
 	case '[':
+		child := usageAny
+		if want == usageRows {
+			child = usageObject
+		}
 		for dec.More() {
-			if err := usageParseValue(dec); err != nil {
+			if err := usageParseValue(ctx, dec, depth+1, child); err != nil {
 				return err
 			}
 		}
-		if _, err := dec.Token(); err != nil {
-			return errors.New("invalid usage JSON")
-		}
 	default:
-		return fmt.Errorf("invalid usage JSON structure")
+		return errors.New("invalid usage JSON structure")
+	}
+	if _, err := dec.Token(); err != nil {
+		return errors.New("invalid usage JSON")
 	}
 	return nil
 }
