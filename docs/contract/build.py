@@ -12,6 +12,7 @@ from lxml import html
 import sources
 from fields import example_fields, guide_rows, optional_witnesses, witnesses
 from inventory import LOCAL_ACCESSORS, REVIEW, describe_key, discover, methods, signature, url
+from traffic import TRAFFIC_BINDINGS, active_witnesses, formats_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -171,9 +172,14 @@ def effective_formats(key, names):
         return [('application/octet-stream', 'partial', 'identity, full body only')]
     if path.endswith('/openvpn/profile/'):
         return [('application/x-openvpn-profile', 'missing', 'private attachment, JSON error is not a profile')]
-    if path.endswith('/traffic-reporting/events/'):
-        return [(fmt, 'missing', 'cursor and gap fields' if fmt == 'json' else 'cursor and gap response headers')
-                for fmt in ('json', 'ndjson', 'csv')]
+    if path.startswith(VR) and '/traffic-reporting/' in path:
+        active = formats_for(key, names)
+        if active:
+            return active
+        if path.endswith('/events/'):
+            return [(fmt, 'missing', 'cursor and gap fields' if fmt == 'json' else 'cursor and gap response headers')
+                    for fmt in ('json', 'ndjson', 'csv')]
+        return [('json', 'missing', 'Guide JSON representation; no named SDK binding')]
     if verb == 'OPTIONS':
         return [('Allow header', 'generic-only', 'resource dependent')]
     if verb == 'DELETE':
@@ -291,6 +297,10 @@ def main():
         fields.append((op, direction, field, '|'.join(sorted(kinds)), '; '.join(sorted(evidence)), anchor, 'unverified'))
     for op, test in TESTS.items():
         linked[op].add(test)
+    for key, reviewed in TRAFFIC_BINDINGS.items():
+        active = set(reviewed).intersection(bindings[key])
+        if active:
+            linked[describe_key(key)].update(active_witnesses(active))
     if args.tests:
         validate_test_receipt(args.tests, set().union(*linked.values()))
     for key, names in sorted(bindings.items()):
@@ -300,7 +310,11 @@ def main():
         evidence = refs[key]
         router = path.startswith(VR)
         note = operation_note(op, names)
-        if router and names:
+        if formats_for(key, names):
+            note = ('One private page per call; check cursor and gap metadata before advancing. '
+                    'No automatic follow-up or continuity guarantee.' if path.endswith('/events/') else
+                    'Raw traffic observation only; verify provider semantics and eligibility separately.')
+        elif router and names:
             note = 'Raw modern router read; verify field semantics, readiness and eligibility separately. No legacy fallback.'
         if not note and router:
             note = ('Modern router API. Legacy paths not equivalent. Use revision guards, confirm readiness and entitlement.'
@@ -338,6 +352,9 @@ def main():
             request = 'Accept: application/octet-stream; identity'
         if path.endswith('/traffic-reporting/events/'):
             params.update('after limit format source application action'.split())
+            if formats_for(key, names):
+                request = ('One GET; format-specific Accept: application/json, application/x-ndjson or '
+                           'application/ndjson, text/csv; Accept-Encoding: identity')
         if path.endswith('/traffic-reporting/summary/'):
             params.update(('since', 'until', 'top'))
         if op == 'POST /backupschedulers/':
@@ -348,6 +365,10 @@ def main():
             statuses.update(('400', '409') if path.endswith('/{uuid}/') else ('409',))
         formats = effective_formats(key, names)
         for fmt, specific, detail in formats:
+            # An inactive JSON route retains the published guide description.
+            # The resolver's missing-binding reason is not a new wire contract.
+            if router and '/traffic-reporting/' in path and not path.endswith('/events/') and not names:
+                detail = 'router guides specify JSON'
             reps.append((op, fmt, specific or status, detail, 'unverified'))
         for variant, support, details in variants(key, pages, names):
             options.append((op, variant, support, details, 'unverified'))
