@@ -58,7 +58,8 @@ def run(argv, *, cwd, env, timeout=TIMEOUT, stdout=None):
         if out.tell() > MAX_CAPTURE:
             raise GateError('command emitted excessive output')
         out.seek(0)
-        return out.read(MAX_CAPTURE + 1)
+        err.seek(0)
+        return out.read(MAX_CAPTURE + 1), err.read(MAX_CAPTURE + 1)
 
 
 def git(root, *args, env):
@@ -165,7 +166,7 @@ def main():
     run([sys.executable, '-B', str(CONTRACT / 'sources.py'), '--offline', str(args.snapshot)], cwd=root, env=env)
     if check_snapshot(args.snapshot) != snapshot_lock:
         raise GateError('snapshot or source lock changed during validation')
-    version_go = run(['go', 'version'], cwd=root, env=env).decode().strip()
+    version_go = run(['go', 'version'], cwd=root, env=env)[0].decode().strip()
     version_py = sys.version.split()[0]
     with tempfile.TemporaryDirectory(prefix='api-contract-gate-') as temp:
         receipt = Path(temp) / 'tests.jsonl'
@@ -176,11 +177,11 @@ def main():
         run([sys.executable, '-B', str(CONTRACT / 'build.py'), str(args.snapshot), '--check', '--tests', str(receipt)], cwd=root, env=env)
         receipt_counts = validate_receipt(receipt)
     unit_output = run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(CONTRACT), '-p', 'test_*.py'], cwd=root, env=env)
-    unit_text = unit_output.decode('utf-8', 'replace')
+    unit_text = (unit_output[0] + unit_output[1]).decode('utf-8', 'replace')
     match = re.search(r'Ran (\\d+) tests? in ', unit_text)
     if not match or int(match.group(1)) < 1 or 'OK' not in unit_text:
         raise GateError('contract unit-test suite was empty or incomplete')
-    lxml_version = run([sys.executable, '-B', '-c', 'import lxml;print(lxml.__version__)'], cwd=root, env=env).decode().strip()
+    lxml_version = run([sys.executable, '-B', '-c', 'import lxml;print(lxml.__version__)'], cwd=root, env=env)[0].decode().strip()
     if git(root, 'rev-parse', 'HEAD', env=env) != head or git(root, 'status', '--porcelain=v1', '--untracked-files=all', env=env):
         raise GateError('checkout changed during verification')
     if tree_fingerprint(root) != source_digest or check_snapshot(args.snapshot) != snapshot_lock:
