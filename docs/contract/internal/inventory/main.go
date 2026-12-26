@@ -24,16 +24,25 @@ func main() {
 		fail("usage: inventory ROOT")
 	}
 	root := os.Args[1]
-	matches, err := filepath.Glob(filepath.Join(root, "cloudsigma", "*.go"))
+	dir := filepath.Join(root, "cloudsigma")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		fail(err.Error())
+		fail(fmt.Sprintf("read source directory %s: %v", dir, err))
 	}
 	fset := token.NewFileSet()
 	out := map[string]method{}
-	for _, path := range matches {
-		if strings.HasSuffix(path, "_test.go") {
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
+		info, err := entry.Info()
+		if err != nil {
+			fail(fmt.Sprintf("stat source %s: %v", entry.Name(), err))
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
 		file, err := parser.ParseFile(fset, path, nil, parser.AllErrors|parser.ParseComments)
 		if err != nil {
 			fail(fmt.Sprintf("parse %s: %v", path, err))
@@ -47,15 +56,21 @@ func main() {
 				fail(fmt.Sprintf("invalid receiver in %s", path))
 			}
 			recv := fn.Recv.List[0].Type
-			if p, ok := recv.(*ast.StarExpr); ok {
-				recv = p.X
+			for {
+				recv = ast.Unparen(recv)
+				switch wrapped := recv.(type) {
+				case *ast.StarExpr:
+					recv = wrapped.X
+				case *ast.IndexExpr:
+					recv = wrapped.X
+				case *ast.IndexListExpr:
+					recv = wrapped.X
+				default:
+					goto unwrapped
+				}
 			}
-			switch generic := recv.(type) {
-			case *ast.IndexExpr:
-				recv = generic.X
-			case *ast.IndexListExpr:
-				recv = generic.X
-			}
+		unwrapped:
+			recv = ast.Unparen(recv)
 			id, ok := recv.(*ast.Ident)
 			if !ok || !id.IsExported() {
 				continue
