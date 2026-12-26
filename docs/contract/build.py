@@ -263,8 +263,8 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--tests', type=Path, help='go test -count=1 -json ./... output for the matching revision')
     args = parser.parse_args()
-    expected = json.loads(sources.LOCK.read_text())
-    if sources.snapshot(lambda name: (args.snapshot / name).read_bytes()) != expected:
+    expected = sources.load_lock()
+    if sources.snapshot(lambda name: sources.read_page(args.snapshot, name)) != expected:
         raise ValueError('unreviewed docs changes; run sources.py first')
     pages = {Path(name).stem: html.parse(str(args.snapshot / name)) for name in expected}
     symbols = methods(ROOT)
