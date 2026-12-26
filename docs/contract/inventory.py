@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from sources import BASE
+from traffic import TRAFFIC_BINDINGS, TRAFFIC_DESCRIPTORS, validate_cohort, validate_witnesses
 
 REVIEW = '2026-12-25'
 ROOT = Path(__file__).resolve().parents[2]
@@ -302,13 +303,23 @@ def apply_reviewed_bindings(bindings, available):
         raise ValueError(('missing baseline methods', sorted(absent)))
     additions = [name for names in REVIEWED_ADDITIONS.values() for name in names]
     reviewed = set(additions)
+    validate_cohort()
+    traffic_names = set(TRAFFIC_DESCRIPTORS)
+    traffic_active = available.keys() & traffic_names
+    if (TRAFFIC_BINDINGS.keys() & REVIEWED_ADDITIONS.keys()
+            or traffic_names & (reviewed | required | LOCAL_ACCESSORS | LEGACY_UNMATCHED)):
+        raise ValueError('inconsistent traffic cohort classification')
+    if traffic_active and not TRAFFIC_BINDINGS.keys() <= bindings.keys():
+        raise ValueError('active traffic cohort targets undocumented operation')
+    if traffic_active:
+        validate_witnesses(ROOT, available)
     if (len(reviewed) != len(additions) or reviewed & (required | LEGACY_UNMATCHED | LOCAL_ACCESSORS)
             or required & (LEGACY_UNMATCHED | LOCAL_ACCESSORS) or LEGACY_UNMATCHED & LOCAL_ACCESSORS
             or reviewed | LOCAL_ACCESSORS != REVIEWED_DESCRIPTORS.keys()):
         raise ValueError('inconsistent reviewed method classifications')
     if not REVIEWED_ADDITIONS.keys() <= bindings.keys():
         raise ValueError('reviewed addition targets an undocumented operation')
-    unknown = available.keys() - required - LEGACY_UNMATCHED - REVIEWED_DESCRIPTORS.keys()
+    unknown = available.keys() - required - LEGACY_UNMATCHED - REVIEWED_DESCRIPTORS.keys() - traffic_names
     if unknown:
         raise ValueError(('unreviewed exported methods', sorted(unknown)))
     for name in available.keys() & REVIEWED_DESCRIPTORS.keys():
@@ -316,6 +327,7 @@ def apply_reviewed_bindings(bindings, available):
             raise ValueError(('reviewed method descriptor changed', name))
     # Return new lists; repeated calls with different inputs cannot leak credit.
     return {key: names + [name for name in REVIEWED_ADDITIONS.get(key, ()) if name in available]
+            + [name for name in TRAFFIC_BINDINGS.get(key, ()) if name in traffic_active]
             for key, names in bindings.items()}
 
 
@@ -350,7 +362,10 @@ def discover(pages, available=None):
                 router_actions.add(action)
             bindings[key] = []
             references[key].append((page, section, 'guide/table'))
-    bindings = apply_reviewed_bindings(bindings, methods(ROOT) if available is None else available)
+    symbols = methods(ROOT) if available is None else available
+    if not set(TRAFFIC_BINDINGS) <= set(bindings):
+        raise ValueError('documented traffic cohort is incomplete')
+    bindings = apply_reviewed_bindings(bindings, symbols)
     observed = set()
     for name, tree in pages.items():
         if name.startswith('virtualrouters'):
