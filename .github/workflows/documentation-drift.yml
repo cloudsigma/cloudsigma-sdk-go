@@ -1,0 +1,155 @@
+name: Public documentation drift
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-documentation-drift
+  cancel-in-progress: false
+
+jobs:
+  documentation-drift:
+    name: Compare locked public documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Validate scheduled revision and protected default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          EVENT_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -S -B - <<'PY'
+          import json, os, re, sys
+
+          repo = 'cloudsigma/cloudsigma-sdk-go'
+          sha = os.environ.get('EVENT_SHA', '')
+          if (os.environ.get('EVENT_NAME') != 'schedule'
+                  or os.environ.get('REPOSITORY') != repo
+                  or os.environ.get('REPOSITORY_ID') != '253673235'
+                  or os.environ.get('REF') != 'refs/heads/master'
+                  or os.environ.get('REF_TYPE') != 'branch'
+                  or os.environ.get('REF_PROTECTED') != 'true'
+                  or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                  or sha == '0' * 40
+                  or os.environ.get('WORKFLOW_SHA') != sha
+                  or os.environ.get('WORKFLOW_REF') != repo + '/.github/workflows/documentation-drift.yml@refs/heads/master'):
+              sys.exit('scheduled revision metadata rejected')
+
+          token = os.environ.get('GH_TOKEN', '')
+          if not token:
+              sys.exit('read-only platform token unavailable')
+          def get(path):
+              # Fixed API origin and routes only; urllib redirect handling is disabled.
+              class NoRedirect(__import__('urllib.request').request.HTTPRedirectHandler):
+                  def redirect_request(self, *args):
+                      return None
+              from urllib.request import Request, build_opener, ProxyHandler
+              request = Request('https://api.github.com' + path, headers={
+                  'Accept': 'application/vnd.github+json',
+                  'Authorization': 'Bearer ' + token,
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'User-Agent': 'CloudSigma-documentation-drift-guard',
+              })
+              with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
+                  if response.status != 200:
+                      raise RuntimeError('unexpected API status')
+                  raw = response.read(65537)
+                  if len(raw) > 65536:
+                      raise RuntimeError('oversized API response')
+                  return json.loads(raw)
+          try:
+              metadata = get('/repos/' + repo)
+              branch = get('/repos/' + repo + '/branches/master')
+          except Exception:
+              sys.exit('protected default-branch verification failed')
+          if (metadata.get('id') != 253673235
+                  or metadata.get('full_name') != repo
+                  or metadata.get('default_branch') != 'master'
+                  or branch.get('name') != 'master'
+                  or branch.get('commit', {}).get('sha') != sha
+                  or branch.get('protected') is not True):
+              sys.exit('repository identity or protected revision changed')
+          PY
+
+      - name: Checkout the verified scheduled revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: cloudsigma/cloudsigma-sdk-go
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify checked out revision and reviewed inputs
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EVENT_SHA"
+          test -f docs/contract/sources.py
+          test ! -L docs/contract/sources.py
+          test -f docs/contract/sources.json
+          test ! -L docs/contract/sources.json
+          git ls-files --error-unmatch -- docs/contract/sources.py docs/contract/sources.json >/dev/null
+          git diff --quiet "$EVENT_SHA" -- docs/contract/sources.py docs/contract/sources.json
+
+      - name: Compare public documentation
+        timeout-minutes: 4
+        run: timeout --signal=TERM --kill-after=5s 210s env -i PATH=/usr/bin:/bin HOME=/nonexistent /usr/bin/python3 -I -S -B docs/contract/sources.py
+
+      - name: Verify reviewed inputs remain unchanged
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f docs/contract/sources.py
+          test ! -L docs/contract/sources.py
+          test -f docs/contract/sources.json
+          test ! -L docs/contract/sources.json
+          git ls-files --error-unmatch -- docs/contract/sources.py docs/contract/sources.json >/dev/null
+          git diff --quiet "$GITHUB_SHA" -- docs/contract/sources.py docs/contract/sources.json
+
+      - name: Recheck protected default branch and scheduled revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -S -B - <<'PY'
+          import json, os
+          from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args): return None
+          token = os.environ.get('GH_TOKEN', '')
+          if not token: raise SystemExit('read-only platform token unavailable')
+          def get(path):
+              request = Request('https://api.github.com' + path, headers={
+                  'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + token,
+                  'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'CloudSigma-documentation-drift-guard'})
+              with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
+                  if response.status != 200: raise SystemExit('unexpected API status')
+                  raw = response.read(65537)
+                  if len(raw) > 65536: raise SystemExit('oversized API response')
+                  return json.loads(raw)
+          try:
+              repo = get('/repos/cloudsigma/cloudsigma-sdk-go')
+              branch = get('/repos/cloudsigma/cloudsigma-sdk-go/branches/master')
+          except Exception:
+              raise SystemExit('protected default-branch recheck failed')
+          if (repo.get('id') != 253673235 or repo.get('full_name') != 'cloudsigma/cloudsigma-sdk-go'
+                  or repo.get('default_branch') != 'master' or branch.get('name') != 'master'
+                  or branch.get('commit', {}).get('sha') != os.environ.get('EVENT_SHA')
+                  or branch.get('protected') is not True):
+              raise SystemExit('protected default branch moved or verification failed')
+          PY
