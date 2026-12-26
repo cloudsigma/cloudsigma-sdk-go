@@ -1,5 +1,8 @@
 """Reviewed public HTTP bindings. Fail on any new, undisposed declaration."""
+import json
+import os
 import re
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -175,7 +178,7 @@ application_control reading-and-configuring GET /{uuid}/application-catalogue/
 backups list-and-create-backups GET /{uuid}/backups/
 backups list-and-create-backups POST /{uuid}/action/ create_backup
 backups restore-and-delete-backups POST /{uuid}/action/ restore_backup delete_backup
-domain_filtering reading-and-configuring GET /{uuid}/domain-filtering/report/
+domain_filtering verify-the-result GET /{uuid}/domain-filtering/report/
 ha read-ha-status GET /{uuid}/ha/
 ha recheck-an-interrupted-operation POST /{uuid}/ha/ reconcile
 openvpn add-or-update-a-user POST /{uuid}/action/ add_openvpn_user remove_openvpn_user
@@ -261,17 +264,15 @@ def discover(pages):
 
 
 def methods(root):
-    result = {}
-    for path in sorted((root / 'cloudsigma').glob('*.go')):
-        if path.name.endswith('_test.go'):
-            continue
-        for line, text in enumerate(path.read_text().splitlines(), 1):
-            match = re.match(r'func \(\w+ \*(\w+Service|Client)\) ([A-Z]\w*)(\(.*) \{$', text)
-            if match:
-                receiver, method, signature_text = match.groups()
-                name = receiver.removesuffix('Service') + '.' + method
-                result[name] = (f'cloudsigma/{path.name}:{line}', signature_text)
-    return result
+    root = Path(root).resolve()
+    helper = Path(__file__).parent / 'internal' / 'inventory' / 'main.go'
+    completed = subprocess.run(
+        ['go', 'run', str(helper), str(root)], cwd=helper.parents[4],
+        env={**os.environ, 'GOWORK': 'off', 'GOPROXY': 'off', 'GOTOOLCHAIN': 'local', 'GOENV': 'off', 'GOFLAGS': ''},
+        check=True, capture_output=True, text=True,
+    )
+    return {name: (item['source'], item['signature'])
+            for name, item in json.loads(completed.stdout).items()}
 
 
 def describe_key(key):
