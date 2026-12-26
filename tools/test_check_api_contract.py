@@ -112,5 +112,41 @@ class GateTests(unittest.TestCase):
             self.assertNotEqual(first, gate.check_snapshot(directory))
 
 
+class PrivateCliTests(unittest.TestCase):
+    def invoke(self, *args):
+        import subprocess
+        return subprocess.run([sys.executable, '-B', str(SCRIPT), *args], cwd=gate.ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+
+    def assert_private_failure(self, result, *private_values):
+        self.assertEqual(result.returncode, 2)
+        combined = result.stdout + result.stderr
+        self.assertEqual(result.stdout, b'')
+        for value in private_values:
+            self.assertNotIn(value.encode(), combined)
+
+    def test_unknown_flag_and_private_values_are_not_echoed(self):
+        private_path = '/tmp/private-contract-canary/unknown'
+        result = self.invoke('--tests', private_path, '--secret-value', 'PRIVATE_TOKEN_CANARY')
+        self.assert_private_failure(result, private_path, 'PRIVATE_TOKEN_CANARY', '--tests')
+        self.assertIn(b'invalid arguments', result.stderr)
+
+    def test_missing_argument_is_controlled_and_help_is_preserved(self):
+        result = self.invoke('--snapshot')
+        self.assert_private_failure(result, '--snapshot')
+        self.assertIn(b'invalid arguments', result.stderr)
+        help_result = self.invoke('--help')
+        self.assertEqual(help_result.returncode, 0)
+        self.assertIn(b'--snapshot', help_result.stdout)
+        self.assertIn(b'--expected-head', help_result.stdout)
+        self.assertEqual(help_result.stderr, b'')
+
+    def test_handled_filesystem_failure_does_not_expose_exception_text(self):
+        private_path = '/tmp/PRIVATE_FS_CANARY/snapshot'
+        result = self.invoke('--snapshot', private_path, '--expected-head', '0' * 40)
+        self.assert_private_failure(result, private_path, 'PRIVATE_FS_CANARY')
+        self.assertEqual(result.stderr, b'api contract gate failed\n')
+
+
 if __name__ == '__main__':
     unittest.main()

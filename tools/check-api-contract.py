@@ -29,6 +29,12 @@ class GateError(Exception):
     pass
 
 
+class PrivateArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse embeds raw argv tokens and values in its default diagnostic.
+        self.exit(2, 'api contract gate: invalid arguments\n')
+
+
 def run(argv, *, cwd, env, timeout=TIMEOUT, stdout=None):
     # Output is always private and bounded while the child is running.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -141,7 +147,7 @@ def validate_head(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Verify a local API contract checkout', allow_abbrev=False)
+    parser = PrivateArgumentParser(description='Verify a local API contract checkout', allow_abbrev=False)
     parser.add_argument('--snapshot', required=True, type=Path)
     parser.add_argument('--expected-head', required=True)
     args = parser.parse_args()
@@ -280,6 +286,7 @@ def unique_pairs(pairs):
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (GateError, OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f'api contract gate failed: {str(exc)[:200]}', file=sys.stderr)
+    except (GateError, OSError, ValueError, json.JSONDecodeError):
+        # Exception messages may contain private filesystem paths or input text.
+        print('api contract gate failed', file=sys.stderr)
         sys.exit(2)
