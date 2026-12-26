@@ -1,5 +1,6 @@
 """Contract evidence: store field paths and types, never example values."""
 import json
+import hashlib
 import re
 from collections import defaultdict
 from urllib.parse import parse_qsl
@@ -190,4 +191,102 @@ def witnesses(root):
         text = (root / 'cloudsigma' / file).read_text()
         if 'func ' + test + '(' not in text or not re.search(r'if |assert\.', text.splitlines()[line - 1]):
             raise ValueError(('check assertion', file, test, line, text.splitlines()[line - 1][:75]))
+    return proof
+
+
+# Optional additions are deliberately separate from the immutable baseline
+# anchors above.  These digests bind the reviewed test contexts, not fixtures
+# (which remain only in the upstream SDK tests).
+OPTIONAL_WITNESSES = {
+    'GET /usage/': {
+        'methods': {'Usage.ListRaw'},
+        'files': {
+            'usage_test.go': '4c32bd38ad81838de799d05e5262086e6e59be0302d7075369a8996d556c2a10',
+            'usage_boundary_test.go': '3febba3fd75f9afced58d9b4745d225f69da3ee1e10a996109a2db4fb763932c',
+        },
+        'anchors': {
+            ('query', 'limit'): ('usage_test.go', 45, 53, 53, 'q.Get("limit") != "0"', 'ListRaw(context.Background(), UsageListOptions{'),
+            ('query', 'poll_time__gt'): ('usage_test.go', 45, 53, 53, 'q.Get("poll_time__gt") != "2024-04-01"', 'ListRaw(context.Background(), UsageListOptions{'),
+            ('query', 'poll_time__lt'): ('usage_test.go', 45, 53, 53, 'q.Get("poll_time__lt") != "2024-04-02"', 'ListRaw(context.Background(), UsageListOptions{'),
+            **{('response', 'meta' + ('.' + x if x else '')): ('usage_test.go', 60, 35, 53, 'string((*page)["meta"])', 'ListRaw(context.Background(), UsageListOptions{')
+               for x in ('', 'limit', 'offset', 'total_count')},
+            **{('response', 'objects[].' + x): ('usage_test.go', 67, 35, 53, 'string(records[0]["' + x + '"])', 'ListRaw(context.Background(), UsageListOptions{')
+               for x in ('amount', 'poll_time', 'resource', 'uuid')},
+            ('response', 'objects'): ('usage_boundary_test.go', 127, 111, 126, 'string((*p)["objects"])', 'ListRaw(context.Background(), opts)'),
+        },
+        'tests': {'TestUsageListRawDocumentedContract', 'TestUsagePositiveLimitAndConcurrentOwnership'},
+        'selector_tests': {
+            **{('query', name): 'TestUsageListRawDocumentedContract' for name in ('limit', 'poll_time__gt', 'poll_time__lt')},
+            **{('response', 'meta' + ('.' + name if name else '')): 'TestUsageListRawDocumentedContract' for name in ('', 'limit', 'offset', 'total_count')},
+            **{('response', 'objects[].' + name): 'TestUsageListRawDocumentedContract' for name in ('amount', 'poll_time', 'resource', 'uuid')},
+            ('response', 'objects'): 'TestUsagePositiveLimitAndConcurrentOwnership',
+        },
+    },
+    'PUT /notification_preferences/': {
+        'methods': {'NotificationPreferences.UpdateRaw'},
+        'files': {
+            'notification_preferences_update_test.go': 'c2830b42a0dbd73aca198f23e03ea8dc369d9e5c2f9761bbcbd48914d6d53ba8',
+            'notification_preferences_update_safety_test.go': '8d54ba6872342b8de4db3d508f9e896b2a32caed860d45eb631ab1a4173096bd',
+        },
+        'anchors': {
+            **{('request', x): ('notification_preferences_update_test.go', 53, 73, 83, 'strings.TrimSpace(string(body)) != w.want', 'NotificationPreferences.UpdateRaw(context.Background(), input)')
+               for x in ('contact', 'medium', 'type', 'value')},
+            **{('request', '[].' + x): ('notification_preferences_update_test.go', 53, 74, 83, 'strings.TrimSpace(string(body)) != w.want', 'NotificationPreferences.UpdateRaw(context.Background(), input)')
+               for x in ('contact', 'medium', 'type', 'value')},
+            **{('response', 'objects' + ('[].' + x if x else '')):
+               ('notification_preferences_update_safety_test.go', 76, 71, 72, 'string((*got)["objects"])', 'NotificationPreferences.UpdateRaw(context.Background(), input)')
+               for x in ('', 'contact', 'medium', 'type', 'value')},
+        },
+        'tests': {'TestNotificationPreferencesUpdateRawPayloads/single', 'TestNotificationPreferencesUpdateRawPayloads/multiple', 'TestNotificationPreferencesUpdateRequestAndResponseSelectors/single'},
+        'selector_tests': {
+            **{('request', name): 'TestNotificationPreferencesUpdateRawPayloads/single' for name in ('contact', 'medium', 'type', 'value')},
+            **{('request', '[].' + name): 'TestNotificationPreferencesUpdateRawPayloads/multiple' for name in ('contact', 'medium', 'type', 'value')},
+            **{('response', 'objects' + ('[].' + name if name else '')): 'TestNotificationPreferencesUpdateRequestAndResponseSelectors/single' for name in ('', 'contact', 'medium', 'type', 'value')},
+        },
+    },
+}
+
+
+def optional_witnesses(root, bindings):
+    """Return reviewed optional anchors, failing closed on present-method drift."""
+    proof = {}
+    for operation, spec in OPTIONAL_WITNESSES.items():
+        verb, path = operation.split(' ', 1)
+        key = (verb, path, '')
+        active = set(bindings.get(key, ())) & spec['methods']
+        if not active:
+            continue
+        for filename, expected in spec['files'].items():
+            path_on_disk = root / 'cloudsigma' / filename
+            try:
+                data = path_on_disk.read_bytes()
+            except OSError as exc:
+                raise ValueError(('missing optional witness test', filename)) from exc
+            if hashlib.sha256(data).hexdigest() != expected:
+                raise ValueError(('changed optional witness test', filename))
+            lines = data.decode('utf-8').splitlines()
+            for (direction, field), (anchor_file, line, input_line, call_line, expected_text, call_text) in spec['anchors'].items():
+                if anchor_file == filename:
+                    if line > len(lines) or expected_text not in lines[line - 1]:
+                        raise ValueError(('changed optional witness assertion', filename, line, field))
+                    if input_line > len(lines) or not lines[input_line - 1].strip():
+                        raise ValueError(('changed optional witness input', filename, input_line, field))
+                    if call_line > len(lines) or call_text not in lines[call_line - 1]:
+                        raise ValueError(('changed optional witness call', filename, call_line, field))
+        declared_tests = spec.get('tests', set())
+        selector_tests = spec.get('selector_tests', {})
+        for (direction, field), (filename, line, input_line, call_line, _text, _call_text) in spec['anchors'].items():
+            selector = (direction, field)
+            test = selector_tests.get(selector)
+            if not test and len(declared_tests) == 1:
+                test = next(iter(declared_tests))
+            if not test or test not in declared_tests:
+                raise ValueError(('missing optional selector test', operation, selector))
+            if filename not in spec['files']:
+                raise ValueError(('unreviewed optional witness file', filename))
+            text = (root / 'cloudsigma' / filename).read_text(encoding='utf-8')
+            base_test = test.split('/', 1)[0]
+            if not re.search(r'^\s*func\s+' + re.escape(base_test) + r'\(t \*testing\.T\)', text, re.M):
+                raise ValueError(('missing optional test function', filename, test))
+            proof[operation, direction, field] = (filename, test, line, input_line)
     return proof

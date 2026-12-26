@@ -10,7 +10,7 @@ from pathlib import Path
 from lxml import html
 
 import sources
-from fields import example_fields, guide_rows, witnesses
+from fields import example_fields, guide_rows, optional_witnesses, witnesses
 from inventory import LOCAL_ACCESSORS, REVIEW, describe_key, discover, methods, signature, url
 
 HERE = Path(__file__).resolve().parent
@@ -271,6 +271,14 @@ def main():
     bindings, refs = discover(pages, symbols)
     examples, schemas, fragments, exclusions = example_fields(pages, bindings)
     proof = witnesses(ROOT)
+    mandatory_proof = dict(proof)
+    optional_proof = optional_witnesses(ROOT, bindings)
+    if set(mandatory_proof) & set(optional_proof):
+        raise ValueError('optional witness overlaps mandatory witness')
+    unknown_optional = set(optional_proof) - set(examples)
+    if unknown_optional:
+        raise ValueError(('optional witness selector not discovered', sorted(unknown_optional)))
+    proof.update(optional_proof)
     operations, reps, options = [], [], []
     linked = defaultdict(set)
     fields = []
