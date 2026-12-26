@@ -2,6 +2,7 @@ name: CodeQL
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - master
@@ -9,9 +10,10 @@ on:
     - cron: "23 3 * * 1"
   workflow_dispatch:
 
+# This baseline is deliberately read-only. Elevated upload permission is
+# isolated to the explicitly guarded trusted-default job below.
 permissions:
   contents: read
-  security-events: write
   actions: read
 
 concurrency:
@@ -19,10 +21,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  analyze:
+  analyze-untrusted:
     name: Analyze (${{ matrix.language }})
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -33,26 +39,66 @@ jobs:
             build-mode: none
 
     env:
-      # CodeQL excludes Go test files unless this extractor option is enabled.
       CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - name: Validate event candidate before checkout
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            [[ "$PR_HEAD_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$PR_HEAD_SHA" != 0000000000000000000000000000000000000000 ]] || { echo 'Missing or malformed pull-request head repository/SHA' >&2; exit 1; }
+          elif [[ "$EVENT_NAME" == merge_group ]]; then
+            [[ "$MERGE_HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_HEAD_SHA" != 0000000000000000000000000000000000000000 && "$MERGE_HEAD_SHA" == "$EVENT_SHA" ]] || { echo 'Merge-group head SHA does not match event SHA' >&2; exit 1; }
+          else
+            echo 'Unexpected event for untrusted scan' >&2
+            exit 1
+          fi
+
+      - name: Checkout exact event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          persist-credentials: false
+
+      - name: Assert exact event candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event candidate $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
 
       - name: Set up Go
         if: matrix.language == 'go'
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Record Go version
+        if: matrix.language == 'go'
+        run: go version
 
       - name: Validate Go CodeQL build scope
         if: matrix.language == 'go'
         run: tools/check-codeql-go-scope.sh
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -67,8 +113,182 @@ jobs:
           go test -a -c -tags cloudsigma_guard_audit \
             -o "$RUNNER_TEMP/cloudsigma-sdk-go.test" ./cloudsigma
           (cd tools && go build -a ./tools.go)
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
 
       - name: Analyze
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # Validate default-event identity using exact shell string comparisons before
+  # any job with write permission is eligible. This job itself is read-only.
+  validate-default-event:
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      protected_default: ${{ steps.validate.outputs.protected_default }}
+    steps:
+      - id: validate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REPOSITORY: ${{ github.repository }}
+          EVENT_REPOSITORY_ID: ${{ github.event.repository.id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT_REPOSITORY" == 'cloudsigma/cloudsigma-sdk-go' && "$EVENT_REPOSITORY_ID" == '253673235' ]] || { echo 'Unexpected repository identity' >&2; exit 1; }
+          [[ "$DEFAULT_BRANCH" == 'master' && "$REF" == 'refs/heads/master' && "$SHA" =~ ^[0-9a-f]{40}$ && "$SHA" != 0000000000000000000000000000000000000000 ]] || { echo 'Only exact default master branch events are accepted' >&2; exit 1; }
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$REF" != 'refs/heads/master' ]]; then
+            echo 'Manual dispatch is allowed only on exact default master' >&2; exit 1
+          fi
+          if [[ "$REF_PROTECTED" == true ]]; then
+            echo 'protected_default=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'protected_default=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  # Actual upload behavior for merge_group under read-only permissions is not
+  # established. Keep it a real scan/upload attempt and surface failures.
+  analyze-default-readonly:
+    name: Analyze unprotected default (${{ matrix.language }})
+    needs: validate-default-event
+    if: needs.validate-default-event.outputs.protected_default == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: actions
+            build-mode: none
+    env:
+      CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout exact default-branch event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: cloudsigma/cloudsigma-sdk-go
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact default-branch candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/master
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Record Go version
+        if: matrix.language == 'go'
+        run: go version
+      - name: Validate Go CodeQL build scope
+        if: matrix.language == 'go'
+        run: tools/check-codeql-go-scope.sh
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Build all SDK sources and tests
+        if: matrix.language == 'go'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -a ./...
+          go test -a -c -tags cloudsigma_guard_audit \
+            -o "$RUNNER_TEMP/cloudsigma-sdk-go.test" ./cloudsigma
+          (cd tools && go build -a ./tools.go)
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  analyze-default-protected:
+    name: Analyze protected default (${{ matrix.language }})
+    needs: validate-default-event
+    if: needs.validate-default-event.outputs.protected_default == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: actions
+            build-mode: none
+    env:
+      CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout exact protected default-branch candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: cloudsigma/cloudsigma-sdk-go
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact protected default-branch candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/master
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Record Go version
+        if: matrix.language == 'go'
+        run: go version
+      - name: Validate Go CodeQL build scope
+        if: matrix.language == 'go'
+        run: tools/check-codeql-go-scope.sh
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Build all SDK sources and tests
+        if: matrix.language == 'go'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -a ./...
+          go test -a -c -tags cloudsigma_guard_audit \
+            -o "$RUNNER_TEMP/cloudsigma-sdk-go.test" ./cloudsigma
+          (cd tools && go build -a ./tools.go)
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           category: "/language:${{ matrix.language }}"

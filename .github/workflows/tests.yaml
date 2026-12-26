@@ -2,51 +2,230 @@ name: Tests
 
 on:
   pull_request:
-    paths-ignore:
-      - "README.md"
+  merge_group:
   push:
     branches: [master]
-    paths-ignore:
-      - "README.md"
 
 permissions:
   contents: read
 
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: sdk-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
-        go-version: ['1.22']
+        go-version: ['1.22.x', '1.26.x', '1.27.x']
 
     name: unit tests (go ${{ matrix.go-version }})
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout exact event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact event candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
 
       - name: Set up Go ${{ matrix.go-version }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: ${{ matrix.go-version }}
-          cache: true
+          cache: false
 
-      - name: Set up cache
-        uses: actions/cache@v3
+      - name: Record Go version and verify SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Vet SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./...
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Run unit and coverage tests
+        run: make test
+
+      - name: Verify module manifests unchanged
+        shell: bash
+        run: git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+  # The pinned golangci-lint toolchain targets Go 1.22. Runtime compatibility
+  # is independent of the tooling module and is tested above on every line.
+  lint:
+    name: lint (go 1.22.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('go.sum', 'tools/go.sum') }}-${{ matrix.go-version }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
-      - name: Install tools
+      - name: Assert exact event candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.22.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.22.x'
+          cache: false
+
+      - name: Record Go version and verify tools module
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          (cd tools && go mod download && go mod verify)
+          (cd tools && go vet ./tools.go)
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Check formatting of tracked Go files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git ls-files -z -- '*.go' > "$RUNNER_TEMP/go-files"
+          test -s "$RUNNER_TEMP/go-files"
+          xargs -0 gofmt -l -- < "$RUNNER_TEMP/go-files" > "$RUNNER_TEMP/unformatted"
+          if [[ -s "$RUNNER_TEMP/unformatted" ]]; then
+            cat "$RUNNER_TEMP/unformatted"
+            exit 1
+          fi
+
+      - name: Install pinned linter
         run: make tools
 
       - name: Lint source code
         run: make lint
 
-      - name: Run unit tests
-        run: make test
+      - name: Verify module manifests unchanged
+        shell: bash
+        run: git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+  race-tests:
+    name: race tests (go 1.27.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact event candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact event candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected event head $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.27.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Record Go version and verify root modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+      - name: Run uncached CGO race tests
+        env:
+          CGO_ENABLED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env CGO_ENABLED)" = 1
+          go test -race -count=1 ./...
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+  merge-integration:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    name: merge integration (go 1.22.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout synthetic merge candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Assert synthetic merge SHA
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$EXPECTED_SHA" ]]; then
+            echo "Expected synthetic merge SHA $EXPECTED_SHA, got $actual" >&2
+            exit 1
+          fi
+
+      - name: Set up Go 1.22.x
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.22.x'
+          cache: false
+
+      - name: Run integration tests on synthetic candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          make test
+          git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
