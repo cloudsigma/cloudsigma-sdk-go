@@ -6,6 +6,7 @@ explicit local review action, not part of the network check.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import signal
@@ -21,7 +22,7 @@ LOCK = Path(__file__).with_name('sources.json')
 MAX_INDEX_BYTES = 1_048_576
 MAX_HTML_BYTES = 8_388_608
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
-MAX_LOCK_BYTES = 64 * 1024
+MAX_LOCK_BYTES = 128 * 1024
 REQUEST_TIMEOUT = 15
 TOTAL_TIMEOUT = 180
 MAX_PAGES = 300
@@ -76,6 +77,8 @@ def index(data):
             or any(not _valid_name(name) for name in names)):
         raise ValueError('unexpected Sphinx document names or count')
     pages = [quote(name, safe='') + '.html' for name in names]
+    if any(len(page.encode('ascii')) > 255 for page in pages):
+        raise ValueError('documentation filename too long')
     if len(set(pages)) != len(names) or 'index.html' not in pages:
         raise ValueError('missing index or duplicate documents')
     return sorted(pages)
@@ -90,7 +93,8 @@ def validate_lock_bytes(raw):
     if type(lock) is not dict or not lock:
         raise ValueError('source lock must be a nonempty object')
     for name, digest in lock.items():
-        if not isinstance(name, str) or not re.fullmatch(r'(?:%20)?[a-zA-Z0-9_-]+\.html', name):
+        if (not isinstance(name, str) or len(name.encode('ascii', errors='ignore')) > 255
+                or not re.fullmatch(r'(?:%20)?[a-zA-Z0-9_-]+\.html', name)):
             raise ValueError('unsafe source lock path')
         if name.startswith('/') or '..' in name or '/' in name or '\\' in name:
             raise ValueError('unsafe source lock path')
@@ -115,14 +119,15 @@ def _read_limited(path, limit):
     return data
 
 
-def load_lock(path=LOCK):
-    return validate_lock_bytes(_read_limited(path, MAX_LOCK_BYTES))
+def load_lock(path=None):
+    return validate_lock_bytes(_read_limited(LOCK if path is None else path, MAX_LOCK_BYTES))
 
 
 def read_page(directory, name):
     if name == 'searchindex.js':
         limit = MAX_INDEX_BYTES
-    elif isinstance(name, str) and re.fullmatch(r'(?:%20)?[a-zA-Z0-9_-]+\.html', name):
+    elif (isinstance(name, str) and len(name.encode('ascii', errors='ignore')) <= 255
+          and re.fullmatch(r'(?:%20)?[a-zA-Z0-9_-]+\.html', name)):
         limit = MAX_HTML_BYTES
     else:
         raise ValueError('unsafe documentation filename')
@@ -133,7 +138,7 @@ def fetch(name, *, opener=None, deadline=None):
     if not (name == 'searchindex.js' or (isinstance(name, str) and re.fullmatch(r'(?:%20)?[a-zA-Z0-9_-]+\.html', name)
                                           and '/' not in name and '..' not in name)):
         raise ValueError('unsafe documentation filename')
-    if name.endswith('.html') and len(name.encode('ascii')) > 256:
+    if name.endswith('.html') and len(name.encode('ascii')) > 255:
         raise ValueError('documentation filename too long')
     time.sleep(0.25)
     if deadline is not None and time.monotonic() >= deadline:
@@ -155,9 +160,10 @@ def fetch(name, *, opener=None, deadline=None):
             encoding = headers.get('Content-Encoding', 'identity').lower().strip()
             if encoding not in ('', 'identity'):
                 raise ValueError('compressed documentation response refused')
-            if headers.get('Transfer-Encoding', '').lower().strip() not in ('', 'identity', 'chunked'):
+            transfer_encodings = headers.get_all('Transfer-Encoding', [])
+            if len(transfer_encodings) > 1 or (transfer_encodings and transfer_encodings[0].lower().strip() != 'chunked'):
                 raise ValueError('ambiguous documentation transfer encoding')
-            if headers.get('Content-Length') is not None and headers.get('Transfer-Encoding'):
+            if headers.get('Content-Length') is not None and transfer_encodings:
                 raise ValueError('ambiguous documentation response framing')
             limit = MAX_INDEX_BYTES if name == 'searchindex.js' else MAX_HTML_BYTES
             length = headers.get('Content-Length')
@@ -182,7 +188,7 @@ def fetch(name, *, opener=None, deadline=None):
     except HTTPError as exc:
         exc.close()
         raise ValueError('documentation request failed') from None
-    except Exception:
+    except (URLError, OSError, TimeoutError, http.client.HTTPException):
         raise ValueError('documentation request failed') from None
     if name.endswith('.html') and b'<h1' not in data:
         raise ValueError('unexpected documentation body')
@@ -201,6 +207,8 @@ def snapshot(read):
         if time.monotonic() >= deadline:
             raise ValueError('documentation snapshot deadline exceeded')
         data = read(name)
+        if time.monotonic() >= deadline:
+            raise ValueError('documentation snapshot deadline exceeded')
         if not isinstance(data, bytes) or len(data) > MAX_HTML_BYTES:
             raise ValueError('invalid or oversized documentation page')
         total += len(data)
@@ -254,6 +262,6 @@ def main():
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except Exception as exc:
+    except (ValueError, OSError) as exc:
         print('documentation drift check failed:', type(exc).__name__, file=sys.stderr)
         sys.exit(2)

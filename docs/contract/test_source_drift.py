@@ -53,6 +53,7 @@ class SourceDriftTests(unittest.TestCase):
             b'Search.setIndex({"docnames":["index","index"]})',
             b'Search.setIndex({"docnames":["index","../bad"]})',
             b'Search.setIndex({"docnames":["index","a%2Fb"]})',
+            ('Search.setIndex(' + json.dumps({'docnames': ['index', 'a' * 251]}) + ')').encode(),
             b'Search.setIndex({"docnames":["index"]});evil()',
         ]
         for raw in bad:
@@ -62,9 +63,12 @@ class SourceDriftTests(unittest.TestCase):
     def test_lock_strictness(self):
         digest = 'a' * 64
         self.assertEqual(sources.validate_lock_bytes(json.dumps({'index.html': digest}).encode()), {'index.html': digest})
+        large_legal = {'index.html': digest}
+        large_legal.update({f'p{i:03d}' + 'a' * 205 + '.html': digest for i in range(299)})
+        self.assertEqual(len(sources.validate_lock_bytes(json.dumps(large_legal).encode())), 300)
         for raw in (b'{"index.html":"' + digest.encode() + b'","index.html":"' + digest.encode() + b'"}',
                     b'{"../index.html":"' + digest.encode() + b'"}', b'{"index.html":"bad"}',
-                    b'{"index.html":NaN}', b'[]', b'{}'):
+                    b'{"index.html":NaN}', b'{"' + b'a' * 252 + b'.html":"' + digest.encode() + b'"}', b'[]', b'{}'):
             with self.subTest(raw=raw), self.assertRaises(ValueError): sources.validate_lock_bytes(raw)
 
     def test_fetch_success_policy_and_bounds(self):
@@ -78,7 +82,10 @@ class SourceDriftTests(unittest.TestCase):
         self.assertEqual(opener.request.full_url, sources.BASE + 'index.html')
         self.assertEqual(opener.request.get_header('Accept-encoding'), 'identity')
         self.assertLessEqual(opener.timeout, sources.REQUEST_TIMEOUT)
-        for response in (Response(b'<h1>redirect body</h1>', 302),
+        duplicate_transfer = Response(b'<h1>bad</h1>')
+        duplicate_transfer.headers.add_header('Transfer-Encoding', 'chunked')
+        duplicate_transfer.headers.add_header('Transfer-Encoding', 'gzip')
+        for response in (duplicate_transfer, Response(b'<h1>redirect body</h1>', 302),
                          Response(b'<h1>compressed</h1>', headers={'Content-Encoding': 'gzip'}),
                          Response(b'<h1>oversize</h1>', headers={'Content-Length': str(sources.MAX_HTML_BYTES + 1)}),
                          Response(b'x' * (sources.MAX_HTML_BYTES + 1))):
@@ -119,6 +126,10 @@ class SourceDriftTests(unittest.TestCase):
                     with self.assertRaises(ValueError): sources.main()
                 finally:
                     sys.argv = old_argv
+                ticks = iter([0.0, 0.0, sources.TOTAL_TIMEOUT + 1])
+                with unittest.mock.patch.object(sources.time, 'monotonic', side_effect=lambda: next(ticks)):
+                    with self.assertRaises(ValueError):
+                        sources.snapshot(lambda name: raw if name == 'searchindex.js' else page)
             finally:
                 sources.LOCK = original_lock
                 sources.load_lock = original_loader
