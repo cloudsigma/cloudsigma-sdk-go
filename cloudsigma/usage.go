@@ -118,39 +118,98 @@ func usageValidDate(value string) bool {
 }
 
 func (s *UsageService) usageDo(ctx context.Context, req *http.Request) (*UsagePage, *Response, error) {
-	c := s.client
-	if err := c.validateDestination(req); err != nil {
-		return nil, nil, err
-	}
-	req = req.WithContext(ctx)
-	httpClient := c.guardedHTTPClient()
+	// Client.do owns request dispatch, status decoding, and error-detail lifecycle.
+	// Keep its policy while adding a per-operation bounded response transport.
+	client := s.client
+	httpClient := *client.guardedHTTPClient()
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
-		return nil, nil, err
-	}
-	bodyReader := resp.Body
-	defer bodyReader.Close()
-	response := newResponse(resp)
-	body, err := usageReadBounded(ctx, bodyReader, usageMaxResponseBytes)
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		if statusErr := checkResponseContext(ctx, response); statusErr != nil {
-			return nil, response, statusErr
-		}
-	}
+	capture := &usageBodyCapture{}
+	httpClient.Transport = usageBoundedTransport{base: httpClient.Transport, capture: capture}
+	var body usageBuffer
+	response, err := client.do(ctx, req, &body, &httpClient)
 	if err != nil {
 		return nil, response, err
 	}
-	page, err := usageParsePage(body)
+	if capture.readErr != nil {
+		return nil, response, capture.readErr
+	}
+	page, err := usageParsePage(body.Bytes())
 	if err != nil {
 		return nil, response, err
 	}
 	return page, response, nil
 }
+
+type usageBuffer struct{ bytes.Buffer }
+
+// usageBoundedTransport makes c.do's reader context-aware and caps both successful
+// and error entities. Redirect Location is removed before legacy error decoding.
+type usageBoundedTransport struct {
+	base    http.RoundTripper
+	capture *usageBodyCapture
+}
+
+type usageBodyCapture struct{ readErr error }
+
+func (t usageBoundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 303 || resp.StatusCode == 307 || resp.StatusCode == 308 {
+		resp.Header.Del("Location")
+	}
+	if resp.Body != nil {
+		resp.Body = &usageResponseBody{ctx: req.Context(), reader: resp.Body, remaining: usageMaxResponseBytes + 1, capture: t.capture, preserveResponse: resp.StatusCode >= 200 && resp.StatusCode <= 299}
+	}
+	return resp, nil
+}
+
+type usageResponseBody struct {
+	ctx              context.Context
+	reader           io.ReadCloser
+	remaining        int
+	stalls           int
+	capture          *usageBodyCapture
+	preserveResponse bool
+}
+
+func (b *usageResponseBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if b.remaining <= 0 {
+		return 0, errors.New("usage response exceeds size limit")
+	}
+	if len(p) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.reader.Read(p)
+	b.remaining -= n
+	if b.remaining == 0 && err == nil {
+		return n, errors.New("usage response exceeds size limit")
+	}
+	if n == 0 && err == nil {
+		b.stalls++
+		if b.stalls >= 100 {
+			err = errors.New("usage response read made no progress")
+		}
+	} else if n > 0 {
+		b.stalls = 0
+	}
+	if err != nil && err != io.EOF && b.preserveResponse {
+		if b.capture != nil {
+			b.capture.readErr = err
+		}
+		return n, io.EOF
+	}
+	return n, err
+}
+func (b *usageResponseBody) Close() error { return b.reader.Close() }
 
 func usageReadBounded(ctx context.Context, r io.Reader, max int) ([]byte, error) {
 	buf := make([]byte, 0, min(max, 32*1024))
