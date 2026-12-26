@@ -33,7 +33,7 @@ func (w *boundaryWaitWire) RoundTrip(r *http.Request) (*http.Response, error) {
 func boundaryRecord(children string) string {
 	return `{"uuid":"` + jobTestID + `","state":"success","data":{"progress":100},"children":` + children + `}`
 }
-func boundaryClient(w *boundaryWaitWire) *Client {
+func jobsWaitBoundaryClient(w *boundaryWaitWire) *Client {
 	return NewClient(NewTokenCredentialsProvider("synthetic"), WithHTTPClient(&http.Client{Transport: w}))
 }
 func boundaryOpts() JobsWaitOptions {
@@ -45,7 +45,7 @@ func childRecords(n int) string {
 }
 func checkBoundary(t *testing.T, w *boundaryWaitWire, wantErr error) error {
 	t.Helper()
-	_, _, err := boundaryClient(w).Jobs.Wait(context.Background(), jobTestID, boundaryOpts())
+	_, _, err := jobsWaitBoundaryClient(w).Jobs.Wait(context.Background(), jobTestID, boundaryOpts())
 	if wantErr == nil && err != nil && w.status >= 200 && w.status <= 299 {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestJobsWaitPublicPreservesHTTPAndTransportErrors(t *testing.T) {
 	}
 	sentinel := errors.New("transport detail")
 	w := &boundaryWaitWire{transportErr: sentinel}
-	_, _, err = boundaryClient(w).Jobs.Wait(context.Background(), jobTestID, boundaryOpts())
+	_, _, err = jobsWaitBoundaryClient(w).Jobs.Wait(context.Background(), jobTestID, boundaryOpts())
 	if !errors.Is(err, sentinel) || w.calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, w.calls)
 	}
