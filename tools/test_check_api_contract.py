@@ -54,6 +54,28 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(gate.GateError):
                 gate.validate_receipt(path)
 
+    def test_receipt_requires_helper_and_nonzero_sdk_top_level_tests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'r.jsonl'
+            def write(events): path.write_text(''.join(json.dumps(e) + '\n' for e in events))
+            write([{'Action':'start','Package':SDK}, {'Action':'run','Package':SDK,'Test':'T'},
+                   {'Action':'pass','Package':SDK,'Test':'T'}, {'Action':'pass','Package':SDK}])
+            with self.assertRaises(gate.GateError): gate.validate_receipt(path)
+            write([{'Action':'start','Package':HELPER}, {'Action':'skip','Package':HELPER},
+                   {'Action':'start','Package':SDK}, {'Action':'run','Package':SDK,'Test':'T/sub'},
+                   {'Action':'pass','Package':SDK,'Test':'T/sub'}, {'Action':'pass','Package':SDK}])
+            with self.assertRaises(gate.GateError): gate.validate_receipt(path)
+
+    def test_git_index_flags_and_ignored_untracked_probe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = {'PATH':'/usr/bin:/bin'}
+            result = gate.run(['git','init','-q'], cwd=root, env=env)
+            self.assertEqual(result[0], b'')
+            (root / '.gitignore').write_text('private-cache\n')
+            (root / 'private-cache').write_text('x')
+            self.assertTrue(gate.ignored_untracked(root, env))
+
     def test_receipt_rejects_duplicate_keys_and_failures(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'r.jsonl'

@@ -24,6 +24,7 @@ SDK_PACKAGE = 'github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma'
 HELPER_PACKAGE = 'github.com/cloudsigma/cloudsigma-sdk-go/docs/contract/internal/inventory'
 
 
+
 class GateError(Exception):
     pass
 
@@ -93,6 +94,16 @@ def tree_fingerprint(root):
     return digest.hexdigest()
 
 
+def check_index_flags(root, env):
+    flags = git(root, 'ls-files', '-v', '--', 'go.mod', 'go.sum', 'cloudsigma', 'docs/contract', 'tools', env=env)
+    if any(line and line[0] in {'S', 's', 'h'} for line in flags.splitlines()):
+        raise GateError('Git index has assume-unchanged or skip-worktree source flags')
+
+
+def ignored_untracked(root, env):
+    return git(root, 'ls-files', '-oi', '--exclude-standard', env=env)
+
+
 def check_snapshot(directory):
     if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
         raise GateError('snapshot must be an absolute, existing regular directory')
@@ -114,7 +125,7 @@ def check_snapshot(directory):
             raise GateError('snapshot exceeds size limit')
     digest = hashlib.sha256()
     for p in sorted(entries, key=lambda p: p.name):
-        digest.update(p.name.encode('utf-8') + b'\\0')
+        digest.update(p.name.encode('utf-8') + b'\0')
         with p.open('rb') as stream:
             while True:
                 block = stream.read(65536)
@@ -130,7 +141,7 @@ def validate_head(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description='Verify a local API contract checkout', allow_abbrev=False)
     parser.add_argument('--snapshot', required=True, type=Path)
     parser.add_argument('--expected-head', required=True)
     args = parser.parse_args()
@@ -155,10 +166,11 @@ def main():
     status = git(root, 'status', '--porcelain=v1', '--untracked-files=all', env=env)
     if status:
         raise GateError('checkout is not clean')
-    ignored = git(root, 'ls-files', '-ci', '--exclude-standard', env=env)
-    if ignored:
-        raise GateError('ignored files exist in tracked source input scope')
+    check_index_flags(root, env)
+    if ignored_untracked(root, env):
+        raise GateError('ignored untracked files exist')
     source_digest = tree_fingerprint(root)
+    source_lock_digest = hash_file(CONTRACT / 'sources.json')
     snapshot_lock = check_snapshot(args.snapshot)
     lockfile = CONTRACT / 'sources.json'
     if not regular_file(lockfile):
@@ -177,17 +189,20 @@ def main():
         run([sys.executable, '-B', str(CONTRACT / 'build.py'), str(args.snapshot), '--check', '--tests', str(receipt)], cwd=root, env=env)
         receipt_counts = validate_receipt(receipt)
     unit_output = run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(CONTRACT), '-p', 'test_*.py'], cwd=root, env=env)
-    unit_text = (unit_output[0] + unit_output[1]).decode('utf-8', 'replace')
-    match = re.search(r'Ran (\\d+) tests? in ', unit_text)
-    if not match or int(match.group(1)) < 1 or 'OK' not in unit_text:
-        raise GateError('contract unit-test suite was empty or incomplete')
+    unit_text = unit_output[1].decode('utf-8', 'replace')
+    match = re.search(r'^Ran ([0-9]+) tests? in [0-9.]+s$', unit_text, re.MULTILINE)
+    if not match or int(match.group(1)) < 1 or not re.search(r'^OK$', unit_text, re.MULTILINE):
+        raise GateError('contract unit-test suite was empty, skipped or incomplete')
     lxml_version = run([sys.executable, '-B', '-c', 'import lxml;print(lxml.__version__)'], cwd=root, env=env)[0].decode().strip()
     if git(root, 'rev-parse', 'HEAD', env=env) != head or git(root, 'status', '--porcelain=v1', '--untracked-files=all', env=env):
         raise GateError('checkout changed during verification')
-    if tree_fingerprint(root) != source_digest or check_snapshot(args.snapshot) != snapshot_lock:
+    check_index_flags(root, env)
+    if ignored_untracked(root, env):
+        raise GateError('ignored untracked files appeared during verification')
+    if tree_fingerprint(root) != source_digest or check_snapshot(args.snapshot) != snapshot_lock or hash_file(CONTRACT / 'sources.json') != source_lock_digest:
         raise GateError('source or snapshot changed during verification')
     print(json.dumps({'result': 'pass', 'head': head, 'tree': git(root, 'rev-parse', 'HEAD^{tree}', env=env),
-                      'source_lock_sha256': snapshot_lock, 'go_test_jsonl_sha256': receipt_digest,
+                      'source_lock_sha256': source_lock_digest, 'snapshot_sha256': snapshot_lock, 'go_test_jsonl_sha256': receipt_digest,
                       'go': version_go, 'python': version_py, 'lxml': lxml_version, 'contract_tests': int(match.group(1)),
                       'sdk_test_count': receipt_counts['sdk_tests'], 'sdk_subtest_count': receipt_counts['sdk_subtests'],
                       'sdk_package': SDK_PACKAGE, 'test_receipt': 'fresh; all SDK tests passed; no SDK skips/failures',
@@ -242,13 +257,15 @@ def validate_receipt(path):
                 elif action in {'pass', 'skip'} and prev in {'run', 'cont'}: state['tests'][name] = action
                 else: raise GateError('unordered or duplicate test event')
     if SDK_PACKAGE not in packages: raise GateError('SDK package absent from Go test run')
+    if HELPER_PACKAGE not in packages: raise GateError('contract inventory helper absent from Go test run')
     for package, state in packages.items():
         if not state['started'] or state['terminal'] not in {'pass', 'skip'}: raise GateError('package incomplete')
         if state['terminal'] == 'skip' and (package != HELPER_PACKAGE or state['tests']): raise GateError('unexpected skipped package')
         if any(x not in {'pass'} for x in state['tests'].values()): raise GateError('test-level skip or unfinished test')
     sdk = packages[SDK_PACKAGE]
-    if sdk['terminal'] != 'pass' or not sdk['tests']: raise GateError('SDK tests missing or skipped')
-    return {'sdk_tests': sum(1 for value in sdk['tests'].values() if value == 'pass'),
+    top_tests = sum(1 for name, value in sdk['tests'].items() if '/' not in name and value == 'pass')
+    if sdk['terminal'] != 'pass' or not top_tests: raise GateError('SDK top-level tests missing or skipped')
+    return {'sdk_tests': top_tests,
             'sdk_subtests': sum(1 for name, value in sdk['tests'].items() if '/' in name and value == 'pass')}
 
 
