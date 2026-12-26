@@ -1,0 +1,5 @@
+# Historical usage compatibility
+
+`client.Usage().ListRaw(ctx, cloudsigma.UsageListOptions{PollTimeGT: "2024-04-01", PollTimeLT: "2024-04-02"})` reads one page from `GET /usage/`. Both date-only bounds are required, valid calendar dates, and exclusive. Set `Limit` to a non-nil `*int` to send it; `Limit: &zero` deliberately requests all matching records but still does not traverse pages. Returned envelope and record fields are raw JSON, preserving amount strings and other numeric lexemes without billing assumptions.
+
+Example import path: `github.com/cloudsigma/cloudsigma-sdk-go/cloudsigma` (package name `cloudsigma`). The SDK implementation validates the contract offline; provider acceptance of the documented slash-terminated route and query behavior has not been live-verified. Documentation’s example omits the slash although the route declaration includes it; this method uses the declared slash path and does not retry an alternate route. The endpoint’s offset support is not assumed and the method does not follow pagination links.
