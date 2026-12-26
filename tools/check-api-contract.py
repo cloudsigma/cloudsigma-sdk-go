@@ -63,7 +63,7 @@ def run(argv, *, cwd, env, timeout=TIMEOUT, stdout=None):
 
 
 def git(root, *args, env):
-    return run(['git', *args], cwd=root, env=env, timeout=30).decode('utf-8', 'strict').strip()
+    return run(['git', *args], cwd=root, env=env, timeout=30)[0].decode('utf-8', 'strict').strip()
 
 
 def regular_file(path):
