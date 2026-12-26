@@ -260,12 +260,18 @@ func (s *ModernVirtualRouterService) fetch(ctx context.Context, path string, val
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := modernContext(ctx); err != nil {
+		return nil, nil, err
+	}
 	body := new(modernBody)
 	hc := s.client.guardedHTTPClient()
 	next := hc.Transport
 	hc.Transport = modernGuardTransport{next: next}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrModernVirtualRouterRedirect }
 	resp, err := s.client.do(ctx, req, body, hc)
+	if ctxErr := modernContext(ctx); ctxErr != nil {
+		return nil, resp, ctxErr
+	}
 	if errors.Is(err, ErrModernVirtualRouterRedirect) {
 		return nil, nil, ErrModernVirtualRouterRedirect
 	}
@@ -278,6 +284,9 @@ func (s *ModernVirtualRouterService) fetch(ctx context.Context, path string, val
 	var out map[string]json.RawMessage
 	if json.Unmarshal(body.b, &out) != nil || out == nil || (validate != nil && validate(out) != nil) {
 		return nil, resp, &ModernVirtualRouterResponseError{reason: "unexpected response shape"}
+	}
+	if err := modernContext(ctx); err != nil {
+		return nil, resp, err
 	}
 	return out, resp, nil
 }
