@@ -48,3 +48,15 @@ Live retrieval is fixed to `https://docs.cloudsigma.com/en/latest/`, uses no pro
 ## Proposed scheduled drift check
 
 `.github/workflows/documentation-drift.yml` proposes a weekly UTC check on the protected `master` branch only. It is not a PR gate, does not update the reviewed source lock, and is not evidence that a hosted run succeeded or that branch protection currently qualifies it. Its platform metadata and branch checks are fail-closed; an unavailable or unprotected branch must fail before comparison. The detector runs without credentials or cache/recording options, and any changed or unavailable public document fails the job. Review documentation drift locally and update `sources.json` only through the explicit process above.
+
+## Local exact-checkout gate
+
+`tools/check-api-contract.py` is a local-only reproducible command; it does not activate or configure hosted CI. Run from this repository root with an absolute, already reviewed snapshot directory outside the checkout and the exact full lowercase Git HEAD:
+
+```sh
+python3 -B tools/check-api-contract.py --snapshot /absolute/path/to/reviewed-snapshot --expected-head 0123456789abcdef0123456789abcdef01234567
+```
+
+Prerequisites: Python 3.10+ with the existing `lxml` dependency, Go 1.22+ already provisioned, and offline Go module/build caches sufficient for the current module. The command sets `GOWORK=off`, `GOPROXY=off`, `GOTOOLCHAIN=local`, `GOENV=off`, and clears `GOFLAGS`; it never installs tools or fetches modules. Missing caches fail closed. Snapshot must contain exactly the source-lock pages and `searchindex.js`, as regular non-symlink files, match `sources.py --offline`, and stay within 128 MiB. The checkout must be at the requested full SHA, clean, at its actual Git root, with required local contract files present. It runs uncached `go test -count=1 -json -mod=readonly ./...` into a private temporary receipt, checks the existing `build.py --check --tests` validator and runs all contract unit tests. Successful output is compact JSON with verified head/tree, source-lock and snapshot digests, receipt digest and tool versions; raw test output is not printed or retained. Temporary receipt is removed on exit.
+
+The runner bounds child diagnostic files and uses process-group termination on timeout. File-size resource limits use POSIX `resource` support; this implementation is intended for the documented Linux local environment, not Windows. This is an isolated CLI for an already provisioned, trusted offline environment, **not** a sandbox against hostile repository code or tests. Its receipt is transient structural input, not authenticated evidence. It does not validate event identity, source provenance, protected branch policy, provider behavior, or hosted runner configuration. Do not treat a local pass as hosted CI activation, required-check qualification, release proof, or NEXT authorization. Hosted work needs separately reviewed event/ref identity, trusted producer and boundary checks; no workflow activation is part of this command.
