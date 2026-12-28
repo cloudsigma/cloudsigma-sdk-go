@@ -190,7 +190,7 @@ func (s *ServersService) Create(ctx context.Context, createRequest *ServerCreate
 	return root.values(), resp, nil
 }
 
-// Update edits a server identified by uuid. Used also for attaching NIC’s
+// Update edits a server identified by uuid without modifying the supplied server. Used also for attaching NIC’s
 // and drives to servers. Note that if a server is running, only name, meta,
 // and tags fields can be changed, and all other changes to the definition
 // of a running server will be ignored.
@@ -200,16 +200,17 @@ func (s *ServersService) Update(ctx context.Context, uuid string, updateRequest 
 	if uuid == "" {
 		return nil, nil, ErrEmptyArgument
 	}
-	if updateRequest == nil {
+	if updateRequest == nil || updateRequest.Server == nil {
 		return nil, nil, ErrEmptyPayloadNotAllowed
 	}
 
 	path := fmt.Sprintf("%v/%v/", serversBasePath, uuid)
 
-	// by update UUID must be empty
-	updateRequest.UUID = ""
+	// Clear the wire UUID on a copy, preserving caller-owned state.
+	payload := *updateRequest.Server
+	payload.UUID = ""
 
-	req, err := s.client.NewRequest(http.MethodPut, path, updateRequest)
+	req, err := s.client.NewRequest(http.MethodPut, path, &ServerUpdateRequest{Server: &payload})
 	if err != nil {
 		return nil, nil, err
 	}

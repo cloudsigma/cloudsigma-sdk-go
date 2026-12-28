@@ -156,7 +156,7 @@ func (s *DrivesService) Create(ctx context.Context, createRequest *DriveCreateRe
 	return root.values(), resp, nil
 }
 
-// Update edits a drive identified by uuid. Note that if the drive is mounted
+// Update edits a drive identified by uuid without modifying the supplied drive. Note that if the drive is mounted
 // on a running server only the name, meta, tags, and allow_multimount can be
 // changed.
 //
@@ -165,16 +165,17 @@ func (s *DrivesService) Update(ctx context.Context, uuid string, updateRequest *
 	if uuid == "" {
 		return nil, nil, ErrEmptyArgument
 	}
-	if updateRequest == nil {
+	if updateRequest == nil || updateRequest.Drive == nil {
 		return nil, nil, ErrEmptyPayloadNotAllowed
 	}
 
 	path := fmt.Sprintf("%v/%v/", drivesBasePath, uuid)
 
-	// by update UUID must be empty
-	updateRequest.UUID = ""
+	// Clear the wire UUID on a copy, preserving caller-owned state.
+	payload := *updateRequest.Drive
+	payload.UUID = ""
 
-	req, err := s.client.NewRequest(http.MethodPut, path, updateRequest)
+	req, err := s.client.NewRequest(http.MethodPut, path, &DriveUpdateRequest{Drive: &payload})
 	if err != nil {
 		return nil, nil, err
 	}
