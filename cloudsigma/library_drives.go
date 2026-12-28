@@ -149,15 +149,13 @@ func (s *LibraryDrivesService) Clone(ctx context.Context, uuid string, cloneRequ
 
 	path := fmt.Sprintf("%v/%v/action/?do=clone", libdrivesBasePath, uuid)
 
-	req, err := s.client.NewRequest(http.MethodPost, path, nil)
+	var body interface{}
+	if cloneRequest != nil {
+		body = cloneRequest
+	}
+	req, err := s.client.NewRequest(http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
-	}
-	if cloneRequest != nil {
-		req, err = s.client.NewRequest(http.MethodPost, path, cloneRequest)
-		if err != nil {
-			return nil, nil, err
-		}
 	}
 
 	root := new(libraryDrivesRoot)
