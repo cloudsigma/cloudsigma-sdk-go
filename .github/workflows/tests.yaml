@@ -229,3 +229,102 @@ jobs:
           go mod verify
           make test
           git diff --exit-code HEAD -- go.mod go.sum tools/go.mod tools/go.sum
+
+  offline-metadata-unit-tests:
+    name: offline metadata unit tests (untrusted candidate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Validate candidate event metadata
+        id: candidate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPOSITORY: ${{ github.repository }}
+          MERGE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -euo pipefail
+          valid_sha() {
+            [[ "$1" =~ ^[0-9a-f]{40}$ ]] && [[ "$1" != 0000000000000000000000000000000000000000 ]]
+          }
+          valid_repository() {
+            [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+            local owner=${1%%/*} name=${1#*/}
+            [[ "$owner" != . && "$owner" != .. && "$name" != . && "$name" != .. ]]
+          }
+          [[ "$BASE_REPOSITORY" == cloudsigma/cloudsigma-sdk-go ]] || { echo 'Unexpected base repository' >&2; exit 1; }
+          case "$EVENT_NAME" in
+            pull_request)
+              valid_sha "$PR_HEAD_SHA" || { echo 'Invalid PR head SHA' >&2; exit 1; }
+              valid_repository "$PR_HEAD_REPOSITORY" || { echo 'Invalid PR head repository' >&2; exit 1; }
+              printf 'candidate_sha=%s\ncandidate_repository=%s\n' "$PR_HEAD_SHA" "$PR_HEAD_REPOSITORY" >> "$GITHUB_OUTPUT"
+              ;;
+            merge_group)
+              if ! valid_sha "$EVENT_SHA" || ! valid_sha "$MERGE_HEAD_SHA" || [[ "$EVENT_SHA" != "$MERGE_HEAD_SHA" ]]; then
+                echo 'Invalid or mismatched merge-group SHA' >&2
+                exit 1
+              fi
+              [[ -n "$MERGE_HEAD_REF" && "$EVENT_REF" == "$MERGE_HEAD_REF" && "$MERGE_HEAD_REF" == refs/heads/gh-readonly-queue/* ]] || { echo 'Invalid or mismatched merge-group ref' >&2; exit 1; }
+              printf 'candidate_sha=%s\ncandidate_repository=%s\n' "$EVENT_SHA" "$BASE_REPOSITORY" >> "$GITHUB_OUTPUT"
+              ;;
+            push)
+              valid_sha "$EVENT_SHA" || { echo 'Invalid push SHA' >&2; exit 1; }
+              [[ "$EVENT_REF" == refs/heads/master ]] || { echo 'Push is not on master' >&2; exit 1; }
+              printf 'candidate_sha=%s\ncandidate_repository=%s\n' "$EVENT_SHA" "$BASE_REPOSITORY" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo 'Unsupported event' >&2; exit 1 ;;
+          esac
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: |
+            /tools/trusted_admission.py
+            /tools/test_trusted_admission.py
+          sparse-checkout-cone-mode: false
+          submodules: false
+          lfs: false
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+      - name: Assert exact candidate and run offline metadata unit tests
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.candidate.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid validated candidate SHA' >&2; exit 1; }
+          actual=$(git rev-parse HEAD)
+          [[ "$actual" == "$EXPECTED_SHA" ]] || { echo "Expected candidate $EXPECTED_SHA, got $actual" >&2; exit 1; }
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" TMPDIR="$RUNNER_TEMP" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -B -c '
+          import importlib.util, pathlib, sys, unittest
+          root = pathlib.Path.cwd().resolve(strict=True)
+          tools = root / "tools"
+          if tools.is_symlink() or not tools.is_dir():
+              raise SystemExit("tools must be a real directory")
+          targets = (tools / "trusted_admission.py", tools / "test_trusted_admission.py")
+          if any(path.is_symlink() or not path.is_file() or path.resolve(strict=True).parent != tools for path in targets):
+              raise SystemExit("admission modules must be regular files inside tools")
+          sys.path.insert(0, str(tools))
+          spec = importlib.util.spec_from_file_location("test_trusted_admission", str(targets[1]))
+          if spec is None or spec.loader is None:
+              raise SystemExit("could not load comparator unit tests")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+          count = suite.countTestCases()
+          if count < 9:
+              raise SystemExit(f"expected at least 9 real tests, discovered {count}")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.testsRun != count or count < 9 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or result.errors or result.failures:
+              raise SystemExit(f"incomplete or unsuccessful run: discovered={count}, run={result.testsRun}, skipped={len(result.skipped)}, expected_failures={len(result.expectedFailures)}, unexpected_successes={len(result.unexpectedSuccesses)}, errors={len(result.errors)}, failures={len(result.failures)}")
+          print(f"Passed {result.testsRun} offline metadata comparator unit tests; no authentication or admission claim.")
+          '
