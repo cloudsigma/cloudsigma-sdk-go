@@ -37,20 +37,18 @@ func (s *DrivesService) CloneWithOptions(ctx context.Context, uuid string, optio
 
 	path := fmt.Sprintf("%v/%v/action/?do=clone", drivesBasePath, uuid)
 
-	req, err := s.client.NewRequest(http.MethodPost, path, nil)
+	var body interface{}
+	if options != nil {
+		cloneBody := &driveCloneBody{Drive: options.Definition, AllowMultimount: options.AllowMultimount}
+		if cloneBody.AllowMultimount == nil && options.Definition != nil && options.Definition.AllowMultimount {
+			value := true
+			cloneBody.AllowMultimount = &value
+		}
+		body = cloneBody
+	}
+	req, err := s.client.NewRequest(http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
-	}
-	if options != nil {
-		body := &driveCloneBody{Drive: options.Definition, AllowMultimount: options.AllowMultimount}
-		if body.AllowMultimount == nil && options.Definition != nil && options.Definition.AllowMultimount {
-			value := true
-			body.AllowMultimount = &value
-		}
-		req, err = s.client.NewRequest(http.MethodPost, path, body)
-		if err != nil {
-			return nil, nil, err
-		}
 	}
 
 	root := new(drivesRoot)
