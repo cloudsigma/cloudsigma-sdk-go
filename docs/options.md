@@ -1,0 +1,5 @@
+# Generic OPTIONS helper
+
+`Client.Options(ctx, resourcePath)` sends one `OPTIONS` request to the configured API endpoint and returns the comma-separated HTTP method tokens from a successful response body, in wire order. For example, the documented example body `GET,PUT,DELETE,POST` yields those four strings. `Allow` is neither parsed nor retained: the returned response contains only its status and sanitized request ID.
+
+Pass a relative path ending in `/` (for example, `servers/`). Absolute URLs, leading slashes, query/fragment data, escapes, dot segments, and unsafe characters are rejected. The helper uses the configured endpoint; it does not assume an API prefix or discover arbitrary URLs. Paths are limited to 512 bytes total and 128 bytes per segment. The response is limited to 8 KiB and 128 method tokens, each no longer than 128 bytes. The SDK refuses redirects and does not promise that every proxy or HTTP transport will avoid retries. Provider behavior, per-resource availability, authentication permissions, and response details beyond the documented example are not asserted.
